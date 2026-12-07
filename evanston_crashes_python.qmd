@@ -1,0 +1,411 @@
+---
+title: "Pedestrian & Bicycle Crashes in Evanston, IL"
+subtitle: "Car crashes involving someone walking or riding a bike: 2014-2025"
+format:
+  html:
+    toc: false
+    toc-depth: 2
+    theme: cosmo
+    embed-resources: true
+    code-fold: true
+    include-in-header:
+      - text: |
+          <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+          <script>window._saved_define = window.define; window.define = undefined;</script>
+          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+          <script>window.define = window._saved_define;</script>
+execute:
+  warning: false
+  message: false
+  echo: false
+---
+
+```{python setup}
+import glob
+import os
+
+import geopandas as gpd
+import pandas as pd
+import pyarrow
+
+import json
+import numpy as np
+import pandas as pd
+from IPython.display import HTML
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+
+cache_file = 'data/idot_evanston_crashes.parquet'
+TARGET_CRS = 'EPSG:4326'
+evanston_boundary = gpd.read_file('data/evanston_boundary.geojson').to_crs(TARGET_CRS).geometry
+boundary_geojson = evanston_boundary.to_json()
+
+if os.path.exists(cache_file):
+    # load directly from the cached GeoParquet file if it exists
+    all_crashes = gpd.read_parquet(cache_file)
+else:
+    data_dir = 'data/IDOT_crashes'
+
+    geojson_files = glob.glob(os.path.join(data_dir, '*.geojson'))
+
+    required_fields = [
+        'CrashID',
+        'CityName',
+        'CrashYr',
+        'CrashMonth',
+        'CrashDay',
+        'TypeOfFirstCrash',
+        'TotalFatals',
+        'TotalInjured',
+        'AInjuries',
+        'BInjuries',
+        'CInjuries',
+        'geometry'
+    ]
+
+    numeric_fields = [
+        'CrashYr',
+        'CrashMonth',
+        'CrashDay',
+        'TotalFatals',
+        'TotalInjured',
+        'AInjuries',
+        'BInjuries',
+        'CInjuries',
+    ]
+
+    # read all the geojson files and normalize columns
+    gdfs = []
+    for f in geojson_files:
+        gdf = gpd.read_file(f).to_crs(TARGET_CRS)
+
+        # filter to Evanson boundary
+        gdf = gdf.loc[gdf.within(evanston_boundary)].copy()
+
+        # normalize the year column name
+        gdf = gdf.rename(columns={'CrashYear': 'CrashYr'})
+
+        # select required columns, filling any missing ones with NaN/None
+        gdf = gdf.reindex(columns=required_fields)
+
+        gdfs.append(gdf)
+
+    # combine into a single GeoDataFrame
+    all_crashes = gpd.GeoDataFrame(
+            pd.concat(gdfs, ignore_index=True),
+            geometry='geometry',
+            crs=TARGET_CRS,
+            )
+
+    for col in numeric_fields:
+        all_crashes[col] = pd.to_numeric(all_crashes[col], errors='coerce').astype('Int64')
+
+    all_crashes.to_parquet(cache_file)
+
+    # save to cache for future runs
+    all_crashes.to_parquet(cache_file)
+
+# change 2-digit years to 4-digit years
+all_crashes["CrashYr"] += 2000
+
+crash_type_map = {
+    "Pedalcyclist": "Bicyclist",
+}
+
+all_crashes["TypeOfFirstCrash"] = (
+    all_crashes["TypeOfFirstCrash"].str.strip().replace(crash_type_map)
+)
+
+df = all_crashes.copy()
+
+# Normalize road user type
+crash_type_text = df["TypeOfFirstCrash"].astype(str).str.strip().str.upper()
+df["collision_mode"] = np.select(
+    [
+        crash_type_text.str.contains("PEDESTRIAN", na=False),
+        crash_type_text.str.contains("PEDALCYCL|BICYCL", na=False),
+    ],
+    ["Pedestrian", "Bicyclist"],
+    default="Other",
+)
+df = df[df["collision_mode"].isin(["Pedestrian", "Bicyclist"])].copy()
+
+# Dates
+df["year"] = df["CrashYr"].astype(int)
+df["crash_date"] = pd.to_datetime(
+    dict(year=df["year"], month=df["CrashMonth"], day=df["CrashDay"]),
+    errors="coerce",
+)
+
+# Most serious injury (matching your R case_when logic)
+injury_levels = [
+    "No Apparent Injury",
+    "Possible Injury",
+    "Suspected Minor Injury",
+    "Suspected Serious Injury",
+    "Fatal Injury",
+    "Unknown",
+]
+
+injury_colors = {
+    "No Apparent Injury": "#999999",
+    "Possible Injury": "#FECC5C",
+    "Suspected Minor Injury": "#FD8D3C",
+    "Suspected Serious Injury": "#E31A1C",
+    "Fatal Injury": "#800026",
+    "Unknown": "#756BB1",
+}
+
+df["Most_Serious_Injury"] = np.select(
+    [
+        df["TotalFatals"] > 0,
+        df["AInjuries"] > 0,
+        df["BInjuries"] > 0,
+        df["CInjuries"] > 0,
+        (df["TotalFatals"] == 0) & (df["TotalInjured"] == 0),
+    ],
+    [
+        "Fatal Injury",
+        "Suspected Serious Injury",
+        "Suspected Minor Injury",
+        "Possible Injury",
+        "No Apparent Injury",
+    ],
+    default="Unknown",
+)
+
+data_period = f"{df['year'].min()}–{df['year'].max()}"
+
+# Prepare map data (exclude empty geometries and Unknown severity)
+map_df = df[
+    df.geometry.notna()
+    & ~df.geometry.is_empty
+    & (df["Most_Serious_Injury"] != "Unknown")
+].copy()
+
+map_df["lat"] = map_df.geometry.y
+map_df["lon"] = map_df.geometry.x
+map_df["crash_location"] = map_df.apply(
+    lambda r: f"{r['lat']:.5f}, {r['lon']:.5f}", axis=1
+)
+map_df["date_str"] = map_df["crash_date"].dt.strftime("%B %d, %Y")
+map_df["year_label"] = map_df["year"].map(lambda y: f"{y:04d}")
+```
+
+## Notes on the data:
+
+- These are crashes that the Illinois Department of Transportation compiles and publishes.
+- "Suspected Serious Injury" means something like life-threatening, "Suspected Minor Injury" is for anything not immediately life threatening (including a broken rib or femur).
+
+## Map
+
+Use the controls on the left to filter the crash markers by year, injury severity, and vulnerable user.
+
+```{python}
+#| column: page
+records = map_df[
+    ["lat", "lon", "crash_location", "collision_mode", "Most_Serious_Injury", "date_str", "year_label"]
+].to_dict(orient="records")
+
+years_list = sorted(map_df["year_label"].unique().tolist())
+legend_levels = [lvl for lvl in injury_levels if lvl != "Unknown"]
+default_checked_injuries = {
+    "Suspected Minor Injury",
+    "Suspected Serious Injury",
+    "Fatal Injury",
+}
+
+year_checkboxes = "".join(
+    f'<div class="form-check"><input class="form-check-input filter-year" type="checkbox" value="{y}" id="yr-{y}" checked>'
+    f'<label class="form-check-label" for="yr-{y}">{y}</label></div>'
+    for y in years_list
+)
+
+injury_checkboxes = "".join(
+    f'<div class="form-check">'
+    f'<input class="form-check-input filter-injury" type="checkbox" value="{lvl}" id="inj-{i}" {"checked" if lvl in default_checked_injuries else ""}>'
+    f'<label class="form-check-label" for="inj-{i}" style="display:inline-flex;align-items:center;gap:6px;">'
+    f'<span style="display:inline-block;flex-shrink:0;width:11px;height:11px;'
+    f'border:1px solid #444;border-radius:50%;background-color:{injury_colors[lvl]};"></span>'
+    f'<span>{lvl}</span></label></div>'
+    for i, lvl in enumerate(legend_levels)
+)
+
+type_checkboxes = "".join(
+    f'<div class="form-check"><input class="form-check-input filter-type" type="checkbox" value="{t}" id="type-{t}" checked>'
+    f'<label class="form-check-label" for="type-{t}">{t}</label></div>'
+    for t in ["Bicyclist", "Pedestrian"]
+)
+
+map_html = f"""
+<div style="display: flex; gap: 20px; align-items: flex-start;">
+  <div style="flex: 0 0 220px; font-size: 13px;">
+    <strong>Year</strong>
+    <div class="mb-3" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 10px;">
+      {year_checkboxes}
+    </div>
+    <strong>Injury Severity</strong>
+    <div class="mb-3">{injury_checkboxes}</div>
+    <strong>Road user type</strong>
+    <div class="mb-3">{type_checkboxes}</div>
+  </div>
+  <div style="flex: 1; min-width: 0;">
+    <div id="crash-map" style="width: 100%; height: 550px;"></div>
+  </div>
+</div>
+
+<script>
+(function() {{
+  const data = {json.dumps(records)};
+  const colors = {json.dumps(injury_colors)};
+
+  const map = L.map('crash-map').setView([42.0451, -87.6877], 13);
+  L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_smooth/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+    maxZoom: 20,
+    attribution: '&copy; Stadia Maps &copy; OpenMapTiles &copy; OpenStreetMap contributors'
+  }}).addTo(map);
+  const boundary = {boundary_geojson};
+  L.geoJSON(boundary, {{
+    style: {{
+      color: '#000000',
+      weight: 1.5,
+      fillOpacity: 0,
+      interactive: false
+    }}
+  }}).addTo(map);
+
+  const layerGroup = L.layerGroup().addTo(map);
+
+  function updateMap() {{
+    const selectedYears = new Set([...document.querySelectorAll('.filter-year:checked')].map(el => el.value));
+    const selectedInjuries = new Set([...document.querySelectorAll('.filter-injury:checked')].map(el => el.value));
+    const selectedTypes = new Set([...document.querySelectorAll('.filter-type:checked')].map(el => el.value));
+
+    layerGroup.clearLayers();
+
+    data.forEach(d => {{
+      if (selectedYears.has(d.year_label) && selectedInjuries.has(d.Most_Serious_Injury) && selectedTypes.has(d.collision_mode)) {{
+        L.circleMarker([d.lat, d.lon], {{
+          radius: 6,
+          fillColor: colors[d.Most_Serious_Injury],
+          fillOpacity: 0.85,
+          color: '#444444',
+          weight: 1
+        }}).bindPopup(
+          `<strong>Coordinates:</strong> ${{d.crash_location}}<br/>` +
+          `<strong>Road user type:</strong> ${{d.collision_mode}}<br/>` +
+          `<strong>Crash severity:</strong> ${{d.Most_Serious_Injury}}<br/>` +
+          `<strong>Date:</strong> ${{d.date_str}}`
+        ).addTo(layerGroup);
+      }}
+    }});
+  }}
+
+  document.querySelectorAll('.filter-year, .filter-injury, .filter-type').forEach(cb => {{
+    cb.addEventListener('change', updateMap);
+  }});
+
+  updateMap();
+}})();
+</script>
+"""
+
+HTML(map_html)
+```
+
+## Crash Trends over Time
+
+```{python}
+#| column: page
+
+plot_severities = [
+    "Fatal Injury",
+    "Suspected Serious Injury",
+    "Suspected Minor Injury",
+]
+
+summary = (
+    df[df["Most_Serious_Injury"].isin(plot_severities)]
+    .groupby(["year", "collision_mode", "Most_Serious_Injury"])
+    .size()
+    .reset_index(name="total")
+)
+
+modes = ["Bicyclist", "Pedestrian"]
+fig = make_subplots(
+    rows=2,
+    cols=1,
+    shared_yaxes=True,
+    subplot_titles=modes,
+    vertical_spacing=0.12,
+)
+
+for row_idx, mode in enumerate(modes, start=1):
+    mode_df = summary[summary["collision_mode"] == mode]
+
+    for sev in plot_severities:
+        sev_df = mode_df[mode_df["Most_Serious_Injury"] == sev]
+        fig.add_trace(
+            go.Bar(
+                x=sev_df["year"],
+                y=sev_df["total"],
+                name=sev,
+                legendgroup=sev,
+                showlegend=(row_idx == 1),
+                marker_color=injury_colors[sev],
+                customdata=sev_df[["collision_mode", "Most_Serious_Injury"]],
+                hovertemplate=(
+                    "Year: %{x}<br>"
+                    "Road user: %{customdata[0]}<br>"
+                    "Crash severity: %{customdata[1]}<br>"
+                    "Crashes: %{y}<extra></extra>"
+                ),
+            ),
+            row=row_idx,
+            col=1,
+        )
+
+    # Annual total labels above each stacked bar
+    totals = mode_df.groupby("year", as_index=False)["total"].sum()
+    fig.add_trace(
+        go.Scatter(
+            x=totals["year"],
+            y=totals["total"],
+            text=totals["total"],
+            mode="text",
+            textposition="top center",
+            showlegend=False,
+            hoverinfo="skip",
+            textfont=dict(size=13, color="#222222"),
+        ),
+        row=row_idx,
+        col=1,
+    )
+
+max_total = summary.groupby(["year", "collision_mode"])["total"].sum().max()
+
+fig.update_layout(
+    barmode="stack",
+    height=700,
+    template="simple_white",
+    title=dict(
+        text=f"<b>Evanston Crashes Involving Pedestrians & Bicyclists</b><br><sup>Annual IDOT crash counts: {data_period}</sup>",
+        x=0,
+    ),
+    legend=dict(
+        title="Most serious injury in crash",
+        orientation="h",
+        yanchor="top",
+        y=-0.12,
+        xanchor="left",
+        x=0,
+    ),
+    margin=dict(t=90, b=100),
+)
+
+fig.update_xaxes(dtick=1, tickformat="d")
+fig.update_yaxes(title_text="Number of crashes", range=[0, max_total * 1.15])
+
+HTML(fig.to_html(full_html=False, include_plotlyjs="cdn"))
+```
