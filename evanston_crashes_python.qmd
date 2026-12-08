@@ -22,17 +22,14 @@ execute:
 
 ```{python setup}
 import glob
+import json
 import os
 
 import geopandas as gpd
-import pandas as pd
-import pyarrow
-
-import json
 import numpy as np
 import pandas as pd
-from IPython.display import HTML
 import plotly.graph_objects as go
+from IPython.display import HTML
 from plotly.subplots import make_subplots
 
 
@@ -117,11 +114,9 @@ all_crashes["TypeOfFirstCrash"] = (
     all_crashes["TypeOfFirstCrash"].str.strip().replace(crash_type_map)
 )
 
-df = all_crashes.copy()
-
 # Normalize road user type
-crash_type_text = df["TypeOfFirstCrash"].astype(str).str.strip().str.upper()
-df["collision_mode"] = np.select(
+crash_type_text = all_crashes["TypeOfFirstCrash"].astype(str).str.strip().str.upper()
+all_crashes["collision_mode"] = np.select(
     [
         crash_type_text.str.contains("PEDESTRIAN", na=False),
         crash_type_text.str.contains("PEDALCYCL|BICYCL", na=False),
@@ -129,12 +124,12 @@ df["collision_mode"] = np.select(
     ["Pedestrian", "Bicyclist"],
     default="Other",
 )
-df = df[df["collision_mode"].isin(["Pedestrian", "Bicyclist"])].copy()
+vuln_crashes = all_crashes[all_crashes["collision_mode"].isin(["Pedestrian", "Bicyclist"])].copy()
 
 # Dates
-df["year"] = df["CrashYr"].astype(int)
-df["crash_date"] = pd.to_datetime(
-    dict(year=df["year"], month=df["CrashMonth"], day=df["CrashDay"]),
+vuln_crashes["year"] = vuln_crashes["CrashYr"].astype(int)
+vuln_crashes["crash_date"] = pd.to_datetime(
+    dict(year=vuln_crashes["year"], month=vuln_crashes["CrashMonth"], day=vuln_crashes["CrashDay"]),
     errors="coerce",
 )
 
@@ -157,13 +152,13 @@ injury_colors = {
     "Unknown": "#756BB1",
 }
 
-df["Most_Serious_Injury"] = np.select(
+vuln_crashes["Most_Serious_Injury"] = np.select(
     [
-        df["TotalFatals"] > 0,
-        df["AInjuries"] > 0,
-        df["BInjuries"] > 0,
-        df["CInjuries"] > 0,
-        (df["TotalFatals"] == 0) & (df["TotalInjured"] == 0),
+        vuln_crashes["TotalFatals"] > 0,
+        vuln_crashes["AInjuries"] > 0,
+        vuln_crashes["BInjuries"] > 0,
+        vuln_crashes["CInjuries"] > 0,
+        (vuln_crashes["TotalFatals"] == 0) & (vuln_crashes["TotalInjured"] == 0),
     ],
     [
         "Fatal Injury",
@@ -175,27 +170,28 @@ df["Most_Serious_Injury"] = np.select(
     default="Unknown",
 )
 
-data_period = f"{df['year'].min()}–{df['year'].max()}"
+data_period = f"{vuln_crashes['year'].min()}–{vuln_crashes['year'].max()}"
 
 # Prepare map data (exclude empty geometries and Unknown severity)
-map_df = df[
-    df.geometry.notna()
-    & ~df.geometry.is_empty
-    & (df["Most_Serious_Injury"] != "Unknown")
+map_vuln = vuln_crashes[
+    vuln_crashes.geometry.notna()
+    & ~vuln_crashes.geometry.is_empty
+    & (vuln_crashes["Most_Serious_Injury"] != "Unknown")
 ].copy()
 
-map_df["lat"] = map_df.geometry.y
-map_df["lon"] = map_df.geometry.x
-map_df["crash_location"] = map_df.apply(
+map_vuln["lat"] = map_vuln.geometry.y
+map_vuln["lon"] = map_vuln.geometry.x
+map_vuln["crash_location"] = map_vuln.apply(
     lambda r: f"{r['lat']:.5f}, {r['lon']:.5f}", axis=1
 )
-map_df["date_str"] = map_df["crash_date"].dt.strftime("%B %d, %Y")
-map_df["year_label"] = map_df["year"].map(lambda y: f"{y:04d}")
+map_vuln["date_str"] = map_vuln["crash_date"].dt.strftime("%B %d, %Y")
+map_vuln["year_label"] = map_vuln["year"].map(lambda y: f"{y:04d}")
 ```
 
 ## Notes on the data:
 
 - These are crashes that the Illinois Department of Transportation compiles and publishes.
+- These crashes only include ones that are reported by the police, this is a small subset of all bike and pedestrian crashes.
 - "Suspected Serious Injury" means something like life-threatening, "Suspected Minor Injury" is for anything not immediately life threatening (including a broken rib or femur).
 
 ## Map
@@ -204,11 +200,25 @@ Use the controls on the left to filter the crash markers by year, injury severit
 
 ```{python}
 #| column: page
-records = map_df[
-    ["lat", "lon", "crash_location", "collision_mode", "Most_Serious_Injury", "date_str", "year_label"]
-].to_dict(orient="records")
+severity_rank = {lvl: i for i, lvl in enumerate(injury_levels)}
 
-years_list = sorted(map_df["year_label"].unique().tolist())
+records = (
+    map_vuln.sort_values("Most_Serious_Injury", key=lambda s: s.map(severity_rank))
+    [
+        [
+            "lat",
+            "lon",
+            "crash_location",
+            "collision_mode",
+            "Most_Serious_Injury",
+            "date_str",
+            "year_label",
+        ]
+    ]
+    .to_dict(orient="records")
+)
+
+years_list = sorted(map_vuln["year_label"].unique().tolist())
 legend_levels = [lvl for lvl in injury_levels if lvl != "Unknown"]
 default_checked_injuries = {
     "Suspected Minor Injury",
@@ -323,10 +333,12 @@ plot_severities = [
     "Fatal Injury",
     "Suspected Serious Injury",
     "Suspected Minor Injury",
+    "Possible Injury",
+    "No Apparent Injury",
 ]
 
 summary = (
-    df[df["Most_Serious_Injury"].isin(plot_severities)]
+    vuln_crashes[vuln_crashes["Most_Serious_Injury"].isin(plot_severities)]
     .groupby(["year", "collision_mode", "Most_Serious_Injury"])
     .size()
     .reset_index(name="total")
@@ -353,6 +365,7 @@ for row_idx, mode in enumerate(modes, start=1):
                 name=sev,
                 legendgroup=sev,
                 showlegend=(row_idx == 1),
+                visible=(sev in default_checked_injuries),
                 marker_color=injury_colors[sev],
                 customdata=sev_df[["collision_mode", "Most_Serious_Injury"]],
                 hovertemplate=(
@@ -377,13 +390,12 @@ for row_idx, mode in enumerate(modes, start=1):
             textposition="top center",
             showlegend=False,
             hoverinfo="skip",
+            meta=mode,
             textfont=dict(size=13, color="#222222"),
         ),
         row=row_idx,
         col=1,
     )
-
-max_total = summary.groupby(["year", "collision_mode"])["total"].sum().max()
 
 fig.update_layout(
     barmode="stack",
@@ -404,8 +416,83 @@ fig.update_layout(
     margin=dict(t=90, b=100),
 )
 
-fig.update_xaxes(dtick=1, tickformat="d")
-fig.update_yaxes(title_text="Number of crashes", range=[0, max_total * 1.15])
+min_year = int(vuln_crashes["year"].min())
+max_year = int(vuln_crashes["year"].max())
 
-HTML(fig.to_html(full_html=False, include_plotlyjs="cdn"))
+fig.update_xaxes(
+    dtick=1,
+    tickformat="d",
+    range=[min_year - 0.5, max_year + 0.5],
+)
+fig.update_yaxes(title_text="Number of crashes")
+
+chart_html = fig.to_html(
+    full_html=False,
+    include_plotlyjs="cdn",
+    div_id="crash-trends-chart",
+)
+
+sync_script = f"""
+<script>
+(function() {{
+  const summaryData = {json.dumps(summary.to_dict(orient="records"))};
+
+  function updateChart() {{
+    const gd = document.getElementById('crash-trends-chart');
+    if (!gd || !gd.data) return;
+
+    const selected = new Set(
+      [...document.querySelectorAll('.filter-injury:checked')].map(el => el.value)
+    );
+
+    const barIndices = [];
+    const barVis = [];
+    const scatterTraces = [];
+
+    gd.data.forEach((trace, idx) => {{
+      if (trace.type === 'bar') {{
+        barIndices.push(idx);
+        barVis.push(selected.has(trace.name));
+      }} else if (trace.type === 'scatter' && trace.meta) {{
+        scatterTraces.push({{ idx, mode: trace.meta }});
+      }}
+    }});
+
+    Plotly.restyle(gd, {{ visible: barVis }}, barIndices);
+
+    let maxTotal = 0;
+    scatterTraces.forEach(({{ idx, mode }}) => {{
+      const totalsByYear = {{}};
+      summaryData.forEach(d => {{
+        if (d.collision_mode === mode && selected.has(d.Most_Serious_Injury)) {{
+          totalsByYear[d.year] = (totalsByYear[d.year] || 0) + d.total;
+        }}
+      }});
+
+      const years = Object.keys(totalsByYear).map(Number).sort((a, b) => a - b);
+      const totals = years.map(y => totalsByYear[y]);
+      totals.forEach(t => {{ if (t > maxTotal) maxTotal = t; }});
+
+      Plotly.restyle(gd, {{ x: [years], y: [totals], text: [totals] }}, [idx]);
+    }});
+
+    const yMax = Math.max(maxTotal * 1.15, 1);
+    Plotly.relayout(gd, {{ 'yaxis.range': [0, yMax], 'yaxis2.range': [0, yMax] }});
+  }}
+
+  document.querySelectorAll('.filter-injury').forEach(cb => {{
+    cb.addEventListener('change', updateChart);
+  }});
+
+  // Run once on load so initial totals and y-axis match the default checked boxes
+  window.addEventListener('load', updateChart);
+}})();
+</script>
+"""
+
+HTML(chart_html + sync_script)
 ```
+
+<br>
+<br>
+See here for the code that generated these maps and figures: [github.com/bvarick/evanston_crashes](https://github.com/bvarick/evanston_crashes)
