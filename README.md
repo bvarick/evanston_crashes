@@ -1,6 +1,6 @@
 ## Evanston Pedestrian and Bike crashes
 
-These R Quarto documents ingest data from IDOT and generate a website that has a map and bar graph
+These Quarto documents ingest data from IDOT and generate a website that has a map and bar graph
 
 To run:
 - Download all the IDOT crash data as GeoJSONs and save them in a `data/IDOT_crashes` directory
@@ -18,4 +18,4 @@ To run:
   - 2014: https://gis-idot.opendata.arcgis.com/datasets/IDOT::crashes-2014
 - Download the Evanston boundary geometry as a GeoJSON and save it as `data/evanston_boundary.geojson`
   - https://data.cityofevanston.org/maps/5c93d52c04f540bfa7a7b514d18f2961
-- Render evanston_crashes_IDOT.qmd
+- Render evanston_crashes_python.qmd
