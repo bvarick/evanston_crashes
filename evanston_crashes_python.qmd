@@ -32,11 +32,84 @@ import plotly.graph_objects as go
 from IPython.display import HTML
 from plotly.subplots import make_subplots
 
-
 cache_file = 'data/idot_evanston_crashes.parquet'
 TARGET_CRS = 'EPSG:4326'
+
+# load Evanston boundary
 evanston_boundary = gpd.read_file('data/evanston_boundary.geojson').to_crs(TARGET_CRS).geometry
 boundary_geojson = evanston_boundary.to_json()
+
+# Load ward boundaries in the same CRS as the crash points.
+wards = gpd.read_file("data/Wards.geojson").to_crs(TARGET_CRS)
+
+# Load elementary school boundaries in the same CRS as the crash points.
+school_boundary_file = "data/2025-26 Elementary School Boundaries.kml"
+
+schools = gpd.read_file(
+    school_boundary_file,
+    driver="KML",
+).to_crs(TARGET_CRS)
+
+schools = schools.loc[
+    schools.geometry.notna()
+    & ~schools.geometry.is_empty
+].copy()
+
+# Convert school names from all caps to title case.
+schools["school_name"] = (
+    schools["Name"]
+    .astype("string")
+    .str.strip()
+    .str.title()
+)
+
+schools_geojson = schools[["geometry"]].to_json()
+
+# Use interior points so labels fall inside their respective boundaries.
+school_label_points = schools.geometry.representative_point()
+
+school_labels = [
+    {
+        "name": name,
+        "lat": point.y,
+        "lon": point.x,
+    }
+    for name, point in zip(schools["school_name"], school_label_points)
+    if pd.notna(name) and name
+]
+
+
+# Normalize identifiers so numeric values such as 1.0 display as Ward 1.
+wards["ward"] = (
+    wards["WARD"]
+    .astype("string")
+    .str.strip()
+    .str.replace(r"\.0$", "", regex=True)
+)
+
+wards = wards.loc[
+    wards["ward"].notna()
+    & wards.geometry.notna()
+    & ~wards.geometry.is_empty,
+    ["ward", "geometry"],
+].copy()
+
+# Combine multipart records belonging to the same ward.
+wards = wards.dissolve(by="ward", as_index=False)
+
+wards_geojson = wards.to_json()
+
+# Use interior points so labels fall inside their respective wards.
+label_points = wards.geometry.representative_point()
+
+ward_labels = [
+    {
+        "ward": ward,
+        "lat": point.y,
+        "lon": point.x,
+    }
+    for ward, point in zip(wards["ward"], label_points)
+]
 
 if os.path.exists(cache_file):
     # load directly from the cached GeoParquet file if it exists
@@ -170,6 +243,32 @@ vuln_crashes["Most_Serious_Injury"] = np.select(
     default="Unknown",
 )
 
+# Assign crashes to wards using their point locations.
+ward_matches = gpd.sjoin(
+    vuln_crashes[["geometry"]],
+    wards[["ward", "geometry"]],
+    how="left",
+    predicate="within",
+)
+
+# Overlapping ward polygons could otherwise count a crash more than once.
+if ward_matches.index.has_duplicates:
+    raise ValueError(
+        "Some crashes match multiple wards. Check Wards.geojson "
+        "for overlapping ward boundaries."
+    )
+
+vuln_crashes["ward"] = (
+    ward_matches["ward"]
+    .reindex(vuln_crashes.index)
+    .astype("string")
+    .fillna("Unassigned")
+)
+
+vuln_crashes["ward_label"] = vuln_crashes["ward"].map(
+    lambda ward: "Unassigned" if ward == "Unassigned" else f"Ward {ward}"
+)
+
 data_period = f"{vuln_crashes['year'].min()}–{vuln_crashes['year'].max()}"
 
 # Prepare map data (exclude empty geometries and Unknown severity)
@@ -249,6 +348,53 @@ type_checkboxes = "".join(
 )
 
 map_html = f"""
+<style>
+  .ward-label-icon {{
+    background: transparent;
+    border: none;
+  }}
+
+  .ward-label-text {{
+    display: inline-block;
+    position: absolute;
+    transform: translate(-50%, -50%);
+    white-space: nowrap;
+    color: #777777;
+    font-size: 14px;
+    font-weight: 600;
+    text-shadow:
+      -1px -1px 2px #ffffff,
+       1px -1px 2px #ffffff,
+      -1px  1px 2px #ffffff,
+       1px  1px 2px #ffffff;
+    pointer-events: none;
+  }}
+ 
+  .school-label-icon {{
+    background: transparent;
+    border: none;
+  }}
+
+  .school-label-text {{
+    display: inline-block;
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 150px;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.2;
+    color: #2166AC;
+    font-size: 13px;
+    font-weight: 600;
+    text-shadow:
+      -1px -1px 2px #ffffff,
+       1px -1px 2px #ffffff,
+      -1px  1px 2px #ffffff,
+       1px  1px 2px #ffffff;
+    pointer-events: none;
+  }}
+
+</style>
 <div style="display: flex; gap: 20px; align-items: flex-start;">
   <div style="flex: 0 0 220px; font-size: 13px;">
     <strong>Year</strong>
@@ -261,9 +407,25 @@ map_html = f"""
     <div class="mb-3">{type_checkboxes}</div>
   </div>
   <div style="flex: 1; min-width: 0;">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 10px; font-size: 13px;">
+      <strong>Boundaries</strong>
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" id="show-wards">
+        <label class="form-check-label" for="show-wards" style="color: #777777;">
+          Wards
+        </label>
+      </div>
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" id="show-schools">
+        <label class="form-check-label" for="show-schools" style="color: #2166AC;">
+          Elementary schools (2025–26)
+        </label>
+      </div>
+    </div>
     <div id="crash-map" style="width: 100%; height: 550px;"></div>
   </div>
 </div>
+
 
 <script>
 (function() {{
@@ -271,6 +433,111 @@ map_html = f"""
   const colors = {json.dumps(injury_colors)};
 
   const map = L.map('crash-map').setView([42.0451, -87.6877], 13);
+    // Draw boundaries and ward labels above crash markers,
+  // but below Leaflet tooltips and popups.
+  map.createPane('wardPane');
+  map.getPane('wardPane').style.zIndex = 610;
+  map.getPane('wardPane').style.pointerEvents = 'none';
+
+  map.createPane('schoolPane');
+  map.getPane('schoolPane').style.zIndex = 615;
+  map.getPane('schoolPane').style.pointerEvents = 'none';
+
+  map.createPane('wardLabelPane');
+  map.getPane('wardLabelPane').style.zIndex = 620;
+  map.getPane('wardLabelPane').style.pointerEvents = 'none';
+
+  map.createPane('schoolLabelPane');
+  map.getPane('schoolLabelPane').style.zIndex = 625;
+  map.getPane('schoolLabelPane').style.pointerEvents = 'none';
+
+  const wards = {wards_geojson};
+  const wardLabels = {json.dumps(ward_labels)};
+  const schools = {schools_geojson};
+
+  const wardBoundaryLayer = L.geoJSON(wards, {{
+    pane: 'wardPane',
+    interactive: false,
+    style: {{
+      color: '#888888',
+      weight: 2,
+      opacity: 0.8,
+      fill: false
+    }}
+  }});
+
+  // Toggle ward boundaries and labels together.
+  const wardLayer = L.layerGroup([wardBoundaryLayer]);
+
+  wardLabels.forEach(d => {{
+    const label = document.createElement('span');
+    label.className = 'ward-label-text';
+    label.textContent = `Ward ${{d.ward}}`;
+
+    L.marker([d.lat, d.lon], {{
+      pane: 'wardLabelPane',
+      interactive: false,
+      keyboard: false,
+      icon: L.divIcon({{
+        className: 'ward-label-icon',
+        html: label,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      }})
+    }}).addTo(wardLayer);
+  }});
+
+  const schoolLabels = {json.dumps(school_labels)};
+
+  const schoolBoundaryLayer = L.geoJSON(schools, {{
+    pane: 'schoolPane',
+    interactive: false,
+    style: {{
+      color: '#2166AC',
+      weight: 2,
+      opacity: 0.9,
+      fill: false
+    }}
+  }});
+
+  // Toggle school boundaries and their labels together.
+  const schoolLayer = L.layerGroup([schoolBoundaryLayer]);
+
+  schoolLabels.forEach(d => {{
+    const label = document.createElement('span');
+    label.className = 'school-label-text';
+    label.textContent = d.name;
+
+    L.marker([d.lat, d.lon], {{
+      pane: 'schoolLabelPane',
+      interactive: false,
+      keyboard: false,
+      icon: L.divIcon({{
+        className: 'school-label-icon',
+        html: label,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      }})
+    }}).addTo(schoolLayer);
+  }});
+
+
+  document.getElementById('show-wards').addEventListener('change', function() {{
+    if (this.checked) {{
+      wardLayer.addTo(map);
+    }} else {{
+      map.removeLayer(wardLayer);
+    }}
+  }});
+
+  document.getElementById('show-schools').addEventListener('change', function() {{
+    if (this.checked) {{
+      schoolLayer.addTo(map);
+    }} else {{
+      map.removeLayer(schoolLayer);
+    }}
+  }});
+
   L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_smooth/{{z}}/{{x}}/{{y}}{{r}}.png', {{
     maxZoom: 20,
     attribution: '&copy; Stadia Maps &copy; OpenMapTiles &copy; OpenStreetMap contributors'
@@ -492,6 +759,245 @@ sync_script = f"""
 
 HTML(chart_html + sync_script)
 ```
+
+## Crashes by Ward
+
+Counts are grouped by the ward boundaries.
+Use the injury-severity checkboxes above to change which crashes are included.
+
+```{python}
+#| column: page
+
+ward_summary = (
+    vuln_crashes[
+        vuln_crashes["Most_Serious_Injury"].isin(plot_severities)
+    ]
+    .groupby(["ward_label", "collision_mode", "Most_Serious_Injury"])
+    .size()
+    .reset_index(name="total")
+)
+
+# Sort numeric ward identifiers numerically, with Unassigned last.
+def ward_sort_key(label):
+    identifier = label.removeprefix("Ward ")
+
+    if identifier.isdigit():
+        return (0, int(identifier), "")
+
+    if label == "Unassigned":
+        return (2, 0, "")
+
+    return (1, 0, identifier)
+
+
+ward_order = sorted(
+    ward_summary["ward_label"].unique().tolist(),
+    key=ward_sort_key,
+)
+
+ward_fig = make_subplots(
+    rows=2,
+    cols=1,
+    shared_yaxes=True,
+    subplot_titles=modes,
+    vertical_spacing=0.12,
+)
+
+for row_idx, mode in enumerate(modes, start=1):
+    mode_df = ward_summary[ward_summary["collision_mode"] == mode]
+
+    for severity in plot_severities:
+        # Include every ward so zero-count categories remain on the axis.
+        severity_counts = (
+            mode_df.loc[
+                mode_df["Most_Serious_Injury"] == severity,
+                ["ward_label", "total"],
+            ]
+            .set_index("ward_label")["total"]
+            .reindex(ward_order, fill_value=0)
+        )
+
+        ward_fig.add_trace(
+            go.Bar(
+                x=ward_order,
+                y=severity_counts.to_list(),
+                name=severity,
+                legendgroup=severity,
+                showlegend=(row_idx == 1),
+                visible=(severity in default_checked_injuries),
+                marker_color=injury_colors[severity],
+                customdata=[
+                    [mode, severity]
+                    for ward in ward_order
+                ],
+                hovertemplate=(
+                    "Ward: %{x}<br>"
+                    "Road user: %{customdata[0]}<br>"
+                    "Crash severity: %{customdata[1]}<br>"
+                    "Crashes: %{y}<extra></extra>"
+                ),
+            ),
+            row=row_idx,
+            col=1,
+        )
+
+    # Initial total labels reflect the default injury-severity selection.
+    totals = (
+        mode_df[
+            mode_df["Most_Serious_Injury"].isin(default_checked_injuries)
+        ]
+        .groupby("ward_label")["total"]
+        .sum()
+        .reindex(ward_order, fill_value=0)
+    )
+
+    ward_fig.add_trace(
+        go.Scatter(
+            x=ward_order,
+            y=totals.to_list(),
+            text=totals.to_list(),
+            mode="text",
+            textposition="top center",
+            showlegend=False,
+            hoverinfo="skip",
+            meta=mode,
+            textfont=dict(size=13, color="#222222"),
+        ),
+        row=row_idx,
+        col=1,
+    )
+
+ward_fig.update_layout(
+    barmode="stack",
+    height=700,
+    template="simple_white",
+    title=dict(
+        text=(
+            "<b>Evanston Crashes by Ward</b><br>"
+            f"<sup>IDOT crash counts: {data_period}</sup>"
+        ),
+        x=0,
+    ),
+    legend=dict(
+        title="Most serious injury in crash",
+        orientation="h",
+        yanchor="top",
+        y=-0.12,
+        xanchor="left",
+        x=0,
+    ),
+    margin=dict(t=90, b=100),
+)
+
+ward_fig.update_xaxes(
+    type="category",
+    categoryorder="array",
+    categoryarray=ward_order,
+)
+ward_fig.update_yaxes(title_text="Number of crashes")
+
+ward_chart_html = ward_fig.to_html(
+    full_html=False,
+    include_plotlyjs=False,
+    div_id="crash-wards-chart",
+)
+
+ward_sync_script = f"""
+<script>
+(function() {{
+  const summaryData = {json.dumps(ward_summary.to_dict(orient="records"))};
+  const wardOrder = {json.dumps(ward_order)};
+
+  function updateWardChart() {{
+    const gd = document.getElementById('crash-wards-chart');
+    if (!gd || !gd.data) return;
+
+    const selected = new Set(
+      [...document.querySelectorAll('.filter-injury:checked')].map(el => el.value)
+    );
+
+    const indices = [];
+    const visibility = [];
+    const xValues = [];
+    const yValues = [];
+    const textValues = [];
+
+    let maxTotal = 0;
+
+    gd.data.forEach((trace, idx) => {{
+      if (trace.type === 'bar') {{
+        indices.push(idx);
+        visibility.push(selected.has(trace.name));
+        xValues.push(trace.x);
+        yValues.push(trace.y);
+        textValues.push(trace.text ?? null);
+      }} else if (trace.type === 'scatter' && trace.meta) {{
+        const totalsByWard = new Map(
+          wardOrder.map(ward => [ward, 0])
+        );
+
+        summaryData.forEach(d => {{
+          if (
+            d.collision_mode === trace.meta &&
+            selected.has(d.Most_Serious_Injury)
+          ) {{
+            totalsByWard.set(
+              d.ward_label,
+              totalsByWard.get(d.ward_label) + d.total
+            );
+          }}
+        }});
+
+        const totals = wardOrder.map(ward => totalsByWard.get(ward));
+
+        totals.forEach(total => {{
+          maxTotal = Math.max(maxTotal, total);
+        }});
+
+        indices.push(idx);
+        visibility.push(true);
+        xValues.push(wardOrder);
+        yValues.push(totals);
+        textValues.push(totals);
+      }}
+    }});
+
+    Plotly.restyle(
+      gd,
+      {{
+        visible: visibility,
+        x: xValues,
+        y: yValues,
+        text: textValues
+      }},
+      indices
+    ).then(() => {{
+      const yMax = Math.max(maxTotal * 1.15, 1);
+
+      return Plotly.relayout(gd, {{
+        'yaxis.range': [0, yMax],
+        'yaxis2.range': [0, yMax]
+      }});
+    }});
+  }}
+
+  document.querySelectorAll('.filter-injury').forEach(cb => {{
+    cb.addEventListener('change', updateWardChart);
+  }});
+
+  // Run once after the chart has initialized.
+  if (document.readyState === 'complete') {{
+    updateWardChart();
+  }} else {{
+    window.addEventListener('load', updateWardChart, {{ once: true }});
+  }}
+}})();
+</script>
+"""
+
+HTML(ward_chart_html + ward_sync_script)
+```
+
 
 <br>
 <br>
