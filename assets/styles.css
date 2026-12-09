@@ -109,7 +109,8 @@ a{color:var(--eta-blue)}a:hover{color:var(--eta-blue-d)}
     max-width:86%;
     max-height:32px;
     margin:0 auto;
-  }
+  }fig.update_xaxes(fixedrange=True, showline=True, linecolor=ETA_RULE, ticks="", showgrid=False)
+fig.update_yaxes(fixedrange=True, showgrid=False, showticklabels=False, showline=False, ticks="", zeroline=False, title_text=None)
   .eta-header-actions{
     justify-content:center;
   }
@@ -145,6 +146,29 @@ section.level2:first-of-type{border-top:0}
 /* filters */
 .eta-mapgrid{display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;align-items:start}
 .eta-filters{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:16px}
+.eta-filters-toggle {
+  display: none;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 16px;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.eta-filters-toggle::-webkit-details-marker { display: none; }
+.eta-filters-toggle::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-right: 2.5px solid var(--ink);
+  border-bottom: 2.5px solid var(--ink);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform .15s ease;
+}
+.eta-filters[open] .eta-filters-toggle::after {
+  transform: translateY(2px) rotate(-135deg);
+}
 .eta-fg+.eta-fg{margin-top:18px;padding-top:16px;border-top:1px solid var(--rule)}
 .eta-fh{display:flex;justify-content:space-between;align-items:baseline;font-weight:800;font-size:15px;margin-bottom:8px}
 .eta-fh button{font:inherit;font-size:13px;font-weight:700;color:var(--eta-blue);background:none;border:0;padding:4px 2px;cursor:pointer}
@@ -187,3 +211,26 @@ section.level2:first-of-type{border-top:0}
 @media(max-width:860px){.eta-mapgrid{grid-template-columns:minmax(0,1fr)}.eta-filters{order:2}.eta-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.eta-notes{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){.eta-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.eta-stat:first-child{grid-column:1/-1}#title-block-header .subtitle{font-size:17px}}
+/* Responsive */
+@media (max-width: 860px) {
+  .eta-mapgrid { grid-template-columns: minmax(0, 1fr); }
+  .eta-filters-toggle { display: flex; }
+  .eta-filters[open] .eta-filters-body {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--rule);
+  }
+  .eta-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .eta-chip { min-height: 42px; }
+}
+@media (max-width: 700px) {
+  .eta-notes { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  #crash-map { height: 55vh; min-height: 340px; }
+}
+@media (max-width: 520px) {
+  .eta-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .eta-stat:first-child { grid-column: 1 / -1; }
+  #title-block-header .subtitle { font-size: 17px; }
+}

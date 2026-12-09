@@ -47,11 +47,21 @@ def style_crash_chart(fig):
         yaxis=dict(domain=[0, 0.86]),
         yaxis2=dict(domain=[0, 0.86]),
     )
+    fig.update_xaxes(
+        fixedrange=True, 
+        showline=True, 
+        linecolor=ETA_RULE, 
+        ticks="", 
+        showgrid=False
+        )
     fig.update_yaxes(
-        showgrid=False, showticklabels=False, showline=False,
-        ticks="", zeroline=False, title_text=None,
-    )
-    fig.update_xaxes(showline=True, linecolor=ETA_RULE, ticks="", showgrid=False)
+        fixedrange=True, 
+        showgrid=False, 
+        showticklabels=False, 
+        showline=False, ticks="", 
+        zeroline=False, 
+        title_text=None
+        )
     for ann, x in zip(fig.layout.annotations, [0, 0.53]):
         ann.update(
             x=x, xanchor="left", y=1, yanchor="bottom",
@@ -108,25 +118,28 @@ def build_map_section(data):
 
     return f"""
 <div class="eta-mapgrid">
-  <div class="eta-filters">
-    <div class="eta-fg">
-      <div class="eta-fh">Year <button type="button" id="year-toggle">None</button></div>
-      <div class="eta-years">{year_checkboxes}</div>
+  <details class="eta-filters" id="eta-filters" open>
+    <summary class="eta-filters-toggle">Filters</summary>
+    <div class="eta-filters-body">
+      <div class="eta-fg">
+        <div class="eta-fh">Year <button type="button" id="year-toggle">None</button></div>
+        <div class="eta-years">{year_checkboxes}</div>
+      </div>
+      <div class="eta-fg">
+        <div class="eta-fh">Injury severity</div>
+        {injury_checkboxes}
+      </div>
+      <div class="eta-fg">
+        <div class="eta-fh">Road user</div>
+        <div class="eta-users">{type_checkboxes}</div>
+      </div>
+      <div class="eta-fg">
+        <div class="eta-fh">Boundaries</div>
+        <label class="eta-row"><input type="checkbox" id="show-wards"><span class="eta-box"></span><span class="eta-ln" style="border-color:#8a8676"></span><span>Wards</span></label>
+        <label class="eta-row"><input type="checkbox" id="show-schools"><span class="eta-box"></span><span class="eta-ln" style="border-color:#1B75BC"></span><span>Elementary schools (2025–26)</span></label>
+      </div>
     </div>
-    <div class="eta-fg">
-      <div class="eta-fh">Injury severity</div>
-      {injury_checkboxes}
-    </div>
-    <div class="eta-fg">
-      <div class="eta-fh">Road user</div>
-      <div class="eta-users">{type_checkboxes}</div>
-    </div>
-    <div class="eta-fg">
-      <div class="eta-fh">Boundaries</div>
-      <label class="eta-row"><input type="checkbox" id="show-wards"><span class="eta-box"></span><span class="eta-ln" style="border-color:#8a8676"></span><span>Wards</span></label>
-      <label class="eta-row"><input type="checkbox" id="show-schools"><span class="eta-box"></span><span class="eta-ln" style="border-color:#1B75BC"></span><span>Elementary schools (2025–26)</span></label>
-    </div>
-  </div>
+  </details>
   <div id="crash-map"></div>
 </div>
 <script id="eta-map-data" type="application/json">{json.dumps(payload)}</script>

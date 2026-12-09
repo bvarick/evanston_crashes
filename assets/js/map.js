@@ -102,7 +102,7 @@
     shown.forEach(d => {
       const sev = d.Most_Serious_Injury;
       const m = L.circleMarker([d.lat, d.lon], {
-        radius: radius[sev],
+        radius: radius[sev] + (canHover ? 0 : 2.5),
         fillColor: colors[sev],
         fillOpacity: sev === 'Suspected Serious Injury' || sev === 'Fatal Injury' ? 1 : 0.85,
         color: sev === 'Fatal Injury' ? '#ffffff' : sev === 'Possible Injury' ? '#8a7d00' : 'rgba(0,0,0,.35)',
@@ -144,6 +144,12 @@
     boxes.forEach(b => { b.checked = turnOn; });
     announce();
   });
-
+  const filterDrawer = document.getElementById('eta-filters');
+  if (filterDrawer) {
+    const mobileMq = window.matchMedia('(max-width: 860px)');
+    const syncDrawer = () => { filterDrawer.open = !mobileMq.matches; };
+    syncDrawer();
+    mobileMq.addEventListener('change', syncDrawer);
+  }
   updateMap();
 })();

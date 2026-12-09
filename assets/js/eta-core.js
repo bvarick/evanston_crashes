@@ -16,12 +16,16 @@ window.ETA = {
       'xaxis.domain': [0, 1], 'xaxis2.domain': [0, 1],
       'yaxis.domain': [0.6, 0.93], 'yaxis2.domain': [0.06, 0.43],
       'annotations[0].x': 0, 'annotations[0].y': 0.96, 'annotations[1].x': 0, 'annotations[1].y': 0.48,
-      'height': 640, 'xaxis.dtick': wards ? null : 2, 'xaxis2.dtick': wards ? null : 2
+      'height': 640, 'xaxis.dtick': wards ? null : 2, 'xaxis2.dtick': wards ? null : 2,
+      'margin.b': 130,
+      'height': 680
     } : {
       'xaxis.domain': [0, 0.47], 'xaxis2.domain': [0.53, 1],
       'yaxis.domain': [0, 0.86], 'yaxis2.domain': [0, 0.86],
       'annotations[0].x': 0, 'annotations[0].y': 1, 'annotations[1].x': 0.53, 'annotations[1].y': 1,
-      'height': 400, 'xaxis.dtick': wards ? null : 1, 'xaxis2.dtick': wards ? null : 1
+      'height': 400, 'xaxis.dtick': wards ? null : 1, 'xaxis2.dtick': wards ? null : 1,
+      'margin.b': 90,
+      'height': 400
     };
     if (wards) {
       // Short tick labels and no axis title on phones.
