@@ -11,7 +11,6 @@ format:
     code-fold: true
     include-in-header:
       - text: |
-          <link rel="preconnect" href="https://fonts.googleapis.com">
           <link href="https://fonts.googleapis.com/css2?family=Mulish:ital,wght@0,400;0,600;0,700;0,800;1,800;1,900&display=swap" rel="stylesheet">
           <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
           <script>window._saved_define = window.define; window.define = undefined;</script>
@@ -19,10 +18,34 @@ format:
           <script>window.define = window._saved_define;</script>
     include-before-body:
       - text: |
-          <header class="eta-mast"><div class="eta-wrap">
-            <a class="eta-mark" href="https://evanstontransitalliance.org">evanston transit alliance</a>
-            <a class="eta-pill" href="https://evanstontransitalliance.org">Get involved</a>
-          </div></header>
+          <header class="eta-mast">
+            <div class="eta-wrap">
+              <a class="eta-logo" href="https://evanstontransitalliance.org/">
+                <img src="https://evanstontransitalliance.org/images/new_logo.png" alt="Evanston Transit Alliance">
+              </a>
+              <div class="eta-header-actions">
+                <nav class="eta-header-social" aria-label="ETA social media">
+                  <a href="https://www.instagram.com/evanstontransit" target="_blank" rel="noopener" aria-label="Instagram">
+                    <img src="https://evanstontransitalliance.org/images/social_instagram.png" alt="">
+                  </a>
+                  <a href="https://www.facebook.com/evanstontransit" target="_blank" rel="noopener" aria-label="Facebook">
+                    <img src="https://evanstontransitalliance.org/images/social_facebook.png" alt="">
+                  </a>
+                  <a href="https://bsky.app/profile/evanstontransit.bsky.social" target="_blank" rel="noopener" aria-label="Bluesky">
+                    <img src="https://evanstontransitalliance.org/images/social_bluesky.png" alt="">
+                  </a>
+                  <a href="https://www.threads.com/@evanstontransit" target="_blank" rel="noopener" aria-label="Threads">
+                    <img src="https://evanstontransitalliance.org/images/social_threads.png" alt="">
+                  </a>
+                  <a href="https://www.reddit.com/user/Evanston_ETA/" target="_blank" rel="noopener" aria-label="Reddit">
+                    <img src="https://evanstontransitalliance.org/images/social_reddit.png" alt="">
+                  </a>
+                </nav>
+                <a class="eta-header-btn eta-signup" href="https://evanstontransitalliance.org/#join">Sign up</a>
+                <a class="eta-header-btn eta-donate" href="https://givebutter.com/fund-safer-streets-for-all-evanston-residents-2asn5z" target="_blank" rel="noopener">Donate</a>
+              </div>
+            </div>
+          </header>
     include-after-body:
       - text: |
           <footer class="eta-foot"><div class="eta-wrap">
@@ -46,13 +69,123 @@ a{color:var(--eta-blue)}a:hover{color:var(--eta-blue-d)}
 #quarto-content{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
 #quarto-content main.content{margin-top:0}
 .eta-wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
-.eta-mast,.eta-foot{width:100vw;margin-left:calc(50% - 50vw)}
-.eta-mast{background:var(--eta-yellow)}
-.eta-mast .eta-wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-block:18px}
-.eta-mark{font-style:italic;font-weight:900;font-size:clamp(24px,3.6vw,36px);color:var(--eta-blue);letter-spacing:-.01em;text-decoration:none;line-height:1.05}
-.eta-mark:hover{color:var(--eta-blue-d)}
-.eta-pill{display:inline-flex;align-items:center;min-height:44px;padding:0 22px;border-radius:999px;font-style:italic;font-weight:900;color:#fff;text-decoration:none;background:var(--eta-green)}
-.eta-pill:hover{background:var(--eta-green-d);color:#fff}
+/* Header matches the main ETA website. */
+.eta-mast{
+  background:var(--eta-yellow);
+  padding:16px 0 14px;
+}
+.eta-mast .eta-wrap{
+  box-sizing:border-box;
+  max-width:1140px;
+  margin:0 auto;
+  padding:14px 24px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px 40px;
+  flex-wrap:wrap;
+}
+.eta-logo{
+  display:block;
+  width:auto;
+  margin:0;
+}
+.eta-logo img{
+  display:block;
+  width:auto;
+  height:38px;
+  max-width:100%;
+  object-fit:contain;
+}
+.eta-header-actions{
+  display:flex;
+  align-items:center;
+  gap:18px;
+  flex-wrap:wrap;
+}
+.eta-header-social{
+  display:flex;
+  align-items:center;
+  gap:11px;
+}
+.eta-header-social a{
+  display:inline-flex;
+}
+.eta-header-social img{
+  display:block;
+  width:24px;
+  height:24px;
+  transition:opacity .12s ease, transform .12s ease;
+}
+.eta-header-social a:hover img{
+  opacity:.75;
+  transform:translateY(-2px);
+}
+.eta-header-btn{
+  display:inline-block;
+  font-family:Mulish,Arial,sans-serif;
+  font-style:italic;
+  font-weight:900;
+  font-size:16px;
+  line-height:1.65;
+  color:#fff;
+  padding:11px 26px;
+  border-radius:999px;
+  text-decoration:none;
+  white-space:nowrap;
+  box-shadow:0 2px 6px rgba(0,0,0,.18);
+  transition:transform .12s ease, background .12s ease;
+}
+.eta-header-btn:hover{
+  color:#fff;
+  transform:translateY(-1px);
+}
+.eta-signup{
+  background:var(--eta-blue);
+}
+.eta-signup:hover{
+  background:var(--eta-blue-d);
+}
+.eta-donate{
+  background:var(--eta-green);
+}
+.eta-donate:hover{
+  background:var(--eta-green-d);
+}
+.eta-mast a:focus-visible{
+  outline:3px solid var(--ink);
+  outline-offset:4px;
+}
+@media(max-width:620px){
+  .eta-mast .eta-wrap{
+    justify-content:center;
+    gap:12px 16px;
+  }
+  .eta-logo{
+    flex-basis:100%;
+    text-align:center;
+  }
+  .eta-logo img{
+    width:auto;
+    height:auto;
+    max-width:86%;
+    max-height:32px;
+    margin:0 auto;
+  }
+  .eta-header-actions{
+    justify-content:center;
+  }
+}
+@media(prefers-reduced-motion:reduce){
+  .eta-header-social img,
+  .eta-header-btn{
+    transition:none;
+  }
+  .eta-header-social a:hover img,
+  .eta-header-btn:hover{
+    transform:none;
+  }
+}
 #title-block-header{margin:clamp(28px,4vw,48px) 0 6px}
 #title-block-header .title{font-style:italic;font-weight:900;font-size:clamp(30px,4.6vw,46px);line-height:1.05;letter-spacing:-.01em;margin-bottom:10px;text-wrap:balance}
 #title-block-header .subtitle{font-size:19px;color:var(--soft);margin:0}
@@ -567,7 +700,7 @@ def bar_line(sev):
 
 :::: {.eta-notes}
 ::: {}
-- Crash data comes from the Illinois Department of Transportation (IDOT), which compiles and publishes it.
+- Crashes comes from the Illinois Department of Transportation (IDOT), which compiles and publishes the data.
 - It only includes crashes reported by the police, which are a small subset of all bike and pedestrian crashes.
 - Each dot on the map is one crash, placed at the location IDOT recorded. Some crashes share a location; hover or tap to see all of them.
 :::
