@@ -23,3 +23,5 @@ To run:
 - Download the school locations as a kml file and save it as `data/2025-26 Elementary School Boundaries.kmz`
   - https://www.google.com/maps/d/viewer?hl=en&mid=1mvqxAi6H-pWrBpdD5QwbeWJKPYCl8p9l
 - Render evanston_crashes_IDOT.qmd
+
+The first time this runs, it loads and filters the data and will take a few minutes. It then saves a cache (`data/idot_evanston_crashes.parquet`) of that data and will be faster on subsequent renders. Remove the cache file and rerun if you want to update the data.

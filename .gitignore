@@ -3,3 +3,6 @@ data/*
 *.Rproj*
 *.Rhistory
 _environment
+
+__pycache__/
+*.py[cod]
