@@ -1,6 +1,6 @@
 ---
-title: "Pedestrian & Bicycle Crashes in Evanston, IL"
-subtitle: "Car crashes involving someone walking or biking, 2014–2025"
+title: "Car crashes involving a pedestrian or bicyclist in Evanston, IL | 2014-2025"
+#subtitle: "2014–2025"
 format:
   html:
     toc: false
@@ -654,8 +654,8 @@ def style_crash_chart(fig):
         font=dict(family=ETA_FONT, size=13, color=ETA_SOFT),
         legend=dict(
             orientation="h",
-            yanchor="bottom",
-            y=1.1,
+            yanchor="top",
+            y=-0.18,
             xanchor="left",
             x=0,
             title=None,
@@ -663,7 +663,7 @@ def style_crash_chart(fig):
             itemdoubleclick=False,
             font=dict(size=14, color=ETA_INK),
         ),
-        margin=dict(t=70, b=40, l=4, r=4),
+        margin=dict(t=70, b=90, l=4, r=4),
         hoverlabel=dict(font_family=ETA_FONT, bgcolor="white", bordercolor=ETA_RULE, font_color=ETA_INK),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
@@ -706,7 +706,7 @@ def bar_line(sev):
 :::
 ::: {}
 Suspected serious injury
-: Roughly, life-threatening.
+: Life-threatening injuries such as a paralysis.
 
 Suspected minor injury
 : Anything not immediately life-threatening, which can still include a broken rib or femur.
