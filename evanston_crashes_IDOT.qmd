@@ -1,586 +1,1169 @@
 ---
 title: "Pedestrian & Bicycle Crashes in Evanston, IL"
-subtitle: "Car crashes involving someone walking or riding a bike: 2014-2025"
+subtitle: "Car crashes involving someone walking or biking, 2014–2025"
 format:
   html:
     toc: false
     toc-depth: 2
     theme: cosmo
+    page-layout: full
     embed-resources: true
     code-fold: true
+    include-in-header:
+      - text: |
+          <link rel="preconnect" href="https://fonts.googleapis.com">
+          <link href="https://fonts.googleapis.com/css2?family=Mulish:ital,wght@0,400;0,600;0,700;0,800;1,800;1,900&display=swap" rel="stylesheet">
+          <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+          <script>window._saved_define = window.define; window.define = undefined;</script>
+          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+          <script>window.define = window._saved_define;</script>
+    include-before-body:
+      - text: |
+          <header class="eta-mast"><div class="eta-wrap">
+            <a class="eta-mark" href="https://evanstontransitalliance.org">evanston transit alliance</a>
+            <a class="eta-pill" href="https://evanstontransitalliance.org">Get involved</a>
+          </div></header>
+    include-after-body:
+      - text: |
+          <footer class="eta-foot"><div class="eta-wrap">
+            <span>See here for the code that generated these maps and figures: <a href="https://github.com/bvarick/evanston_crashes">github.com/bvarick/evanston_crashes</a></span>
+            <a href="https://evanstontransitalliance.org">evanstontransitalliance.org</a>
+          </div></footer>
 execute:
   warning: false
   message: false
   echo: false
 ---
 
-```{r setup}
-# Load required libraries
-library(tidyverse)
-library(lubridate)
-library(sf)
-library(leaflet)
-library(ggiraph)
-library(crosstalk)
-
-data_dir <- "data/IDOT_crashes"
-cache_file <- "data/idot_evanston_crashes.rds"
-
-files <- sort(list.files(
-  data_dir,
-  pattern = "\\.geojson$",
-  full.names = TRUE,
-  ignore.case = TRUE
-))
-
-if (length(files) == 0L) {
-  stop("No GeoJSON files found in: ", data_dir)
-}
-
-boundary_file <- "data/evanston_boundary.geojson"
-
-if (!file.exists(boundary_file)) {
-  stop("Missing Evanston boundary file: ", boundary_file)
-}
-
-evanston_boundary <- st_read(boundary_file, quiet = TRUE)
-
-if (is.na(st_crs(evanston_boundary))) {
-  stop("The Evanston boundary has no coordinate reference system.")
-}
-
-evanston_boundary <- evanston_boundary |>
-  st_make_valid() |>
-  st_transform(4326)
-
-boundary_geometry <- st_union(st_geometry(evanston_boundary))
-
-if (
-  length(boundary_geometry) == 0L ||
-  any(st_is_empty(boundary_geometry)) ||
-  !all(st_geometry_type(boundary_geometry) %in% c("POLYGON", "MULTIPOLYGON"))
-) {
-  stop("The Evanston boundary must contain nonempty polygon geometry.")
-}
-
-# Track both crash files and the boundary so either change rebuilds the cache.
-tracked_files <- c(files, boundary_file)
-file_info <- file.info(tracked_files)
-
-source_manifest <- tibble(
-  file = normalizePath(tracked_files),
-  size = file_info$size,
-  modified = as.numeric(file_info$mtime)
-)
-
-# Increment this version if the processing rules below change.
-cache_version <- 4L
-
-cached <- if (file.exists(cache_file)) {
-  readRDS(cache_file)
-} else {
-  NULL
-}
-
-cache_is_current <- is.list(cached) &&
-  identical(cached$version, cache_version) &&
-  identical(cached$sources, source_manifest)
-
-injury_levels <- c(
-  "No Apparent Injury",
-  "Possible Injury",
-  "Suspected Minor Injury",
-  "Suspected Serious Injury",
-  "Fatal Injury",
-  "Unknown"
-)
-
-if (cache_is_current) {
-  evanston_crashes <- cached$data
-} else {
-  # Select only common fields needed for this analysis.
-  required_fields <- c(
-    "CrashID",
-    "CityName",
-    "CrashYr",
-    "CrashMonth",
-    "CrashDay",
-    "TypeOfFirstCrash",
-    "TotalFatals",
-    "TotalInjured",
-    "AInjuries",
-    "BInjuries",
-    "CInjuries"
-  )
-
-  numeric_fields <- c(
-    "CrashYr",
-    "CrashMonth",
-    "CrashDay",
-    "TotalFatals",
-    "TotalInjured",
-    "AInjuries",
-    "BInjuries",
-    "CInjuries"
-  )
-
-  read_evanston_crashes <- function(file) {
-    message("Reading ", basename(file))
-
-    crashes <- st_read(file, quiet = TRUE)
-
-    # Normalize the year column used by the 2025 schema.
-    # Keep CrashYr as the common name for downstream processing.
-    if (!"CrashYr" %in% names(crashes) &&
-        "CrashYear" %in% names(crashes)) {
-      crashes <- crashes |>
-        rename(CrashYr = CrashYear)
+```{=html}
+<style>
+/* Evanston Transit Alliance look: yellow #FCEE21, blue #1B75BC, green #009345, ink #232323, Mulish */
+:root{--eta-yellow:#FCEE21;--eta-blue:#1B75BC;--eta-blue-d:#155E97;--eta-green:#009345;--eta-green-d:#007235;
+  --ink:#232323;--soft:#555555;--rule:#e8e6dc;--panel:#f7f6f1;
+  --s0:#BDB9AC;--s1:#FCEE21;--s2:#F59E1B;--s3:#DC3B26;--s4:#1E1E1E}
+body{font-family:Mulish,Arial,sans-serif;color:var(--ink);font-size:16px;line-height:1.6;overflow-x:clip}
+a{color:var(--eta-blue)}a:hover{color:var(--eta-blue-d)}
+#quarto-content{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+#quarto-content main.content{margin-top:0}
+.eta-wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.eta-mast,.eta-foot{width:100vw;margin-left:calc(50% - 50vw)}
+.eta-mast{background:var(--eta-yellow)}
+.eta-mast .eta-wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-block:18px}
+.eta-mark{font-style:italic;font-weight:900;font-size:clamp(24px,3.6vw,36px);color:var(--eta-blue);letter-spacing:-.01em;text-decoration:none;line-height:1.05}
+.eta-mark:hover{color:var(--eta-blue-d)}
+.eta-pill{display:inline-flex;align-items:center;min-height:44px;padding:0 22px;border-radius:999px;font-style:italic;font-weight:900;color:#fff;text-decoration:none;background:var(--eta-green)}
+.eta-pill:hover{background:var(--eta-green-d);color:#fff}
+#title-block-header{margin:clamp(28px,4vw,48px) 0 6px}
+#title-block-header .title{font-style:italic;font-weight:900;font-size:clamp(30px,4.6vw,46px);line-height:1.05;letter-spacing:-.01em;margin-bottom:10px;text-wrap:balance}
+#title-block-header .subtitle{font-size:19px;color:var(--soft);margin:0}
+h2{font-style:italic;font-weight:900;font-size:clamp(24px,3vw,32px);line-height:1.1;color:var(--eta-green);border:0!important;padding:0;margin:0 0 8px}
+section.level2{padding:clamp(24px,3.5vw,44px) 0;border-top:1px solid var(--rule)}
+section.level2:first-of-type{border-top:0}
+.eta-lede{color:var(--soft);margin:0 0 18px}
+.eta-small{font-size:13px;color:var(--soft);margin:10px 0 0}
+/* notes */
+.eta-notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 32px}
+.eta-notes ul{padding-left:1.1em;margin:0}.eta-notes li{margin-bottom:8px}
+.eta-notes dl{margin:0}.eta-notes dt{font-weight:800}.eta-notes dd{margin:2px 0 12px;color:var(--soft)}
+/* counts */
+.eta-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:12px;overflow:hidden;margin:20px 0 28px}
+.eta-stat{background:#fff;padding:14px 16px}
+.eta-stat b{display:block;font-size:clamp(24px,3vw,32px);font-weight:900;font-style:italic;line-height:1.1;font-variant-numeric:tabular-nums}
+.eta-stat span{font-size:14px;color:var(--soft);line-height:1.35;display:block}
+.eta-stat.sv b{color:var(--s3)}
+/* filters */
+.eta-mapgrid{display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;align-items:start}
+.eta-filters{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:16px}
+.eta-fg+.eta-fg{margin-top:18px;padding-top:16px;border-top:1px solid var(--rule)}
+.eta-fh{display:flex;justify-content:space-between;align-items:baseline;font-weight:800;font-size:15px;margin-bottom:8px}
+.eta-fh button{font:inherit;font-size:13px;font-weight:700;color:var(--eta-blue);background:none;border:0;padding:4px 2px;cursor:pointer}
+.eta-years{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.eta-users{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.eta-chip{position:relative;display:flex;align-items:center;justify-content:center;min-height:36px;border-radius:999px;border:1.5px solid var(--rule);background:#fff;color:var(--soft);cursor:pointer;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;margin:0;user-select:none}
+.eta-users .eta-chip{min-height:44px}
+.eta-chip input,.eta-row input{position:absolute;opacity:0;pointer-events:none}
+.eta-chip:has(input:checked){background:var(--eta-blue);border-color:var(--eta-blue);color:#fff}
+.eta-chip:has(input:focus-visible),.eta-row:has(input:focus-visible) .eta-box{outline:3px solid var(--eta-blue);outline-offset:2px}
+.eta-row{position:relative;display:flex;align-items:center;gap:10px;min-height:40px;cursor:pointer;font-size:15px;line-height:1.25;margin:0}
+.eta-box{flex:none;width:22px;height:22px;border-radius:6px;border:2px solid #c4c0b4;display:grid;place-items:center;background:#fff}
+.eta-row:has(input:checked) .eta-box{border-color:var(--ink)}
+.eta-row:has(input:checked) .eta-box::after{content:"";width:10px;height:6px;border:2.5px solid var(--ink);border-top:0;border-right:0;transform:translateY(-2px) rotate(-45deg)}
+.eta-sw{flex:none;width:14px;height:14px;border-radius:50%;border:1px solid rgba(0,0,0,.25)}
+.eta-ln{flex:none;width:18px;height:0;border-top:2.5px solid}
+.eta-row .n{margin-left:auto;color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums}
+/* map */
+#crash-map{height:clamp(460px,72vh,720px);border:1px solid var(--rule);border-radius:12px;z-index:0}
+.leaflet-container{font-family:Mulish,Arial,sans-serif}
+.leaflet-bar{border:0!important;box-shadow:none!important}
+.leaflet-bar a{width:44px!important;height:44px!important;line-height:42px!important;font-size:20px!important;border-radius:10px!important;border:1px solid var(--rule)!important;margin-bottom:6px;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink)}
+.eta-tip.leaflet-tooltip,.eta-pop .leaflet-popup-content-wrapper{background:#fff;color:var(--ink);border:1px solid var(--rule);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);font-size:14px;line-height:1.4;padding:0}
+.eta-tip.leaflet-tooltip{padding:10px 12px;max-width:280px;white-space:normal;width:max-content}
+.eta-tip.leaflet-tooltip-top::before{border-top-color:#fff}
+.eta-pop .leaflet-popup-content{margin:10px 12px}
+.eta-t{font-weight:800;margin-bottom:4px}
+.eta-e{display:flex;gap:8px;align-items:baseline;padding:2px 0}
+.eta-e .eta-sw{transform:translateY(2px)}
+.eta-more{color:var(--soft);font-size:13px}
+.ward-label-icon,.school-label-icon{background:transparent;border:none}
+.ward-label-text{display:inline-block;position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#6b6759;font-size:14px;font-weight:800;text-shadow:-1px -1px 2px #fff,1px -1px 2px #fff,-1px 1px 2px #fff,1px 1px 2px #fff;pointer-events:none}
+.school-label-text{display:inline-block;position:absolute;transform:translate(-50%,-50%);width:150px;text-align:center;white-space:normal;line-height:1.2;color:var(--eta-blue-d);font-size:13px;font-weight:800;text-shadow:-1px -1px 2px #fff,1px -1px 2px #fff,-1px 1px 2px #fff,1px 1px 2px #fff;pointer-events:none}
+/* charts */
+.eta-chart{width:100%}
+/* footer */
+.eta-foot{background:var(--eta-yellow);color:var(--ink);margin-top:24px}
+.eta-foot .eta-wrap{padding-block:22px;display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between;align-items:center;font-size:15px}
+.eta-foot a{color:var(--eta-blue-d);font-weight:700}
+@media(max-width:860px){.eta-mapgrid{grid-template-columns:minmax(0,1fr)}.eta-filters{order:2}.eta-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){.eta-notes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.eta-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.eta-stat:first-child{grid-column:1/-1}#title-block-header .subtitle{font-size:17px}}
+</style>
+<script>
+/* Shared helpers: current filter state, change notifications, and chart layout. */
+window.ETA = {
+  filters() {
+    const pick = cls => new Set([...document.querySelectorAll('.' + cls + ':checked')].map(el => el.value));
+    return { years: pick('filter-year'), injuries: pick('filter-injury'), types: pick('filter-type') };
+  },
+  onChange(fn) {
+    document.addEventListener('eta-filters-change', fn);
+  },
+  /* Bicyclist and pedestrian panels side by side on wide screens, stacked on narrow ones. */
+  layout(gd) {
+    if (!gd || !gd.layout) return;
+    const narrow = gd.clientWidth < 640;
+    const wards = gd.id === 'crash-wards-chart';
+    const upd = narrow ? {
+      'xaxis.domain': [0, 1], 'xaxis2.domain': [0, 1],
+      'yaxis.domain': [0.6, 0.93], 'yaxis2.domain': [0.06, 0.43],
+      'annotations[0].x': 0, 'annotations[0].y': 0.96, 'annotations[1].x': 0, 'annotations[1].y': 0.48,
+      'height': 640, 'xaxis.dtick': wards ? null : 2, 'xaxis2.dtick': wards ? null : 2
+    } : {
+      'xaxis.domain': [0, 0.47], 'xaxis2.domain': [0.53, 1],
+      'yaxis.domain': [0, 0.86], 'yaxis2.domain': [0, 0.86],
+      'annotations[0].x': 0, 'annotations[0].y': 1, 'annotations[1].x': 0.53, 'annotations[1].y': 1,
+      'height': 400, 'xaxis.dtick': wards ? null : 1, 'xaxis2.dtick': wards ? null : 1
+    };
+    if (wards) {
+      // Short tick labels and no axis title on phones.
+      const vals = gd.layout.xaxis.tickvals || [];
+      const ticks = vals.map(w => w === 'Unassigned' ? (narrow ? 'n/a' : 'Unassigned') : w.replace('Ward ', ''));
+      Object.assign(upd, {
+        'xaxis.ticktext': ticks, 'xaxis2.ticktext': ticks, 'xaxis.tickangle': 0, 'xaxis2.tickangle': 0,
+        'xaxis.title.text': narrow ? '' : 'Ward', 'xaxis2.title.text': narrow ? '' : 'Ward'
+      });
     }
-    
-    missing_fields <- setdiff(required_fields, names(crashes))
+    // Skip if nothing changed, so the resize observer does not loop.
+    if (gd.layout.height === upd.height && gd.clientHeight === upd.height) return;
+    gd.style.height = upd.height + 'px';
+    // Plotly's wrapper div has a fixed height; let it grow with the chart.
+    if (gd.parentElement) gd.parentElement.style.height = 'auto';
+    Plotly.relayout(gd, upd);
+  },
+  /* Compress consecutive selected years into ranges. */
+  yearRanges(years) {
+    const sorted = [...years].map(Number).sort((a, b) => a - b);
+    if (!sorted.length) return 'None selected';
 
-    if (length(missing_fields) > 0L) {
-      stop(
-        basename(file),
-        " is missing required fields: ",
-        paste(missing_fields, collapse = ", ")
-      )
-    }
+    const ranges = [];
+    let start = sorted[0];
+    let end = start;
 
-    if (is.na(st_crs(crashes))) {
-      stop("Missing coordinate reference system in: ", basename(file))
-    }
+    const addRange = () => {
+      ranges.push(start === end ? String(start) : `${start}–${end}`);
+    };
 
-    # Select the common attributes and use the supplied GIS geometry.
-    crashes <- crashes |>
-      select(all_of(required_fields)) |>
-      mutate(
-        CrashID = as.character(CrashID),
-        across(all_of(numeric_fields), as.numeric),
-        source_file = basename(file)
-      ) |>
-      st_transform(4326)
+    sorted.slice(1).forEach(year => {
+      if (year === end + 1) {
+        end = year;
+      } else {
+        addRange();
+        start = end = year;
+      }
+    });
+    addRange();
 
-    # Normalize two-digit source years, such as 14, to four digits.
-    # These source files cover years in the 2000s.
-    crashes <- crashes |>
-      mutate(
-        CrashYr = as.integer(if_else(
-          between(CrashYr, 0, 99),
-          CrashYr + 2000,
-          CrashYr
-        ))
-      )
+    return ranges.join(', ');
+  },
+  /* Use either chart's legend to toggle the shared injury-severity filters. */
+  bindSeverityLegend(gd) {
+    gd.on('plotly_legendclick', event => {
+      const trace = gd.data[event.curveNumber];
+      if (!trace || trace.type !== 'bar') return false;
 
-    if (anyNA(crashes$CrashYr) ||
-        any(!between(crashes$CrashYr, 2000, 2099))) {
-      stop("Missing or unexpected crash years in: ", basename(file))
-    }
+      const checkbox = [...document.querySelectorAll('.filter-injury')]
+        .find(el => el.value === trace.meta);
 
-    # Use location rather than the reported municipality.
-    # Empty geometries and points outside Evanston are excluded.
-    inside_evanston <- lengths(
-      st_intersects(crashes, boundary_geometry)
-    ) > 0L
+      if (checkbox) {
+        checkbox.checked = !checkbox.checked;
+        checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+      }
 
-    crashes[inside_evanston, ]
+      // The checkbox change updates the map and both charts.
+      // Prevent Plotly from independently toggling this chart's trace.
+      return false;
+    });
+  },
+  /* Lighten a hex color for faded bars and labels. */
+  fade(hex, on) {
+    if (on) return hex;
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},0.28)`;
   }
-
-
-  annual_crashes <- lapply(files, read_evanston_crashes)
-  crashes_raw <- bind_rows(annual_crashes)
-
-  if (nrow(crashes_raw) == 0L) {
-    stop("No crash locations intersect the Evanston boundary.")
-  }
-
-  # Save the reported crash-type distribution for auditing the selection.
-  crash_type_audit <- crashes_raw |>
-    st_drop_geometry() |>
-    count(TypeOfFirstCrash, sort = TRUE)
-
-  write_csv(
-    crash_type_audit,
-    file.path(data_dir, "evanston_crash_type_audit.csv")
-  )
-
-  crashes_prepared <- crashes_raw |>
-    mutate(
-      # Replace terminology using descriptive labels, not assumed numeric codes.
-      crash_type_text = str_to_upper(str_squish(TypeOfFirstCrash)),
-      collision_mode = case_when(
-        str_detect(crash_type_text, "PEDESTRIAN") ~ "Pedestrian",
-        str_detect(crash_type_text, "PEDALCYCL|BICYCL") ~ "Bicyclist",
-        TRUE ~ "Other"
-      )
-    ) |>
-    filter(collision_mode %in% c("Pedestrian", "Bicyclist")) |>
-    mutate(
-      # Build the date from the separate year, month, and day fields.
-      # Do not infer a time until TimeOfCrash / CrashHour values are verified.
-      year = as.integer(CrashYr),
-      crash_date = make_date(
-        year = year,
-        month = as.integer(CrashMonth),
-        day = as.integer(CrashDay)
-      ),
-
-      # Derive the most serious injury recorded anywhere in the crash.
-      # Missing counts are not automatically treated as zero.
-      Most_Serious_Injury = case_when(
-        TotalFatals > 0 ~ "Fatal Injury",
-        AInjuries > 0 ~ "Suspected Serious Injury",
-        BInjuries > 0 ~ "Suspected Minor Injury",
-        CInjuries > 0 ~ "Possible Injury",
-        TotalFatals == 0 & TotalInjured == 0 ~ "No Apparent Injury",
-        TRUE ~ "Unknown"
-      ),
-      Most_Serious_Injury = factor(
-        Most_Serious_Injury,
-        levels = injury_levels
-      )
-    ) |>
-    select(-crash_type_text)
-
-  if (nrow(crashes_prepared) == 0L) {
-    stop(
-      "No pedestrian or bicycle crash types matched. ",
-      "Inspect data/IDOT_crashes/evanston_crash_type_audit.csv."
-    )
-  }
-
-  if (anyNA(crashes_prepared$crash_date)) {
-    stop(
-      "Some selected crashes have missing or invalid dates. ",
-      "Inspect CrashYr, CrashMonth, and CrashDay before continuing."
-    )
-  }
-
-  evanston_crashes <- crashes_prepared
-
-  # Cache the processed GIS dataset separately from the old geocoding cache.
-  saveRDS(
-    list(
-      version = cache_version,
-      sources = source_manifest,
-      data = evanston_crashes
-    ),
-    cache_file
-  )
-}
-
-# Exclude empty geometries and unknown severity from the map only.
-map_crashes <- evanston_crashes |>
-  filter(
-    !st_is_empty(geometry),
-    Most_Serious_Injury != "Unknown"
-  ) |>
-  mutate(
-    Most_Serious_Injury = droplevels(Most_Serious_Injury)
-  )
-
-
-if (nrow(map_crashes) == 0L) {
-  stop("The selected crashes have no nonempty map geometries.")
-}
-
-# Use the supplied geometry to describe the location without reverse geocoding.
-coordinates <- st_coordinates(map_crashes)
-
-map_crashes$crash_location <- sprintf(
-  "%.5f, %.5f",
-  coordinates[, "Y"],
-  coordinates[, "X"]
-)
-
-data_period <- paste(range(evanston_crashes$year), collapse = "–")
-
-# Use explicit four-digit labels for the map's year controls.
-map_crashes <- map_crashes |>
-  mutate(year_label = sprintf("%04d", year))
-
+};
+</script>
 ```
 
+```{python setup}
+import glob
+import json
+import os
 
-### Notes on the data:
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from IPython.display import HTML
+from plotly.subplots import make_subplots
 
-- These are crashes that the Illinois Department of Transportation compiles and publishes.
-- "Suspected Serious Injury" means something like life-threatening, "Suspected Minor Injury" is for anything not immediately life threatening (including a broken rib or femur).
+cache_file = 'data/idot_evanston_crashes.parquet'
+TARGET_CRS = 'EPSG:4326'
 
-## Map
+# load Evanston boundary
+evanston_boundary = gpd.read_file('data/evanston_boundary.geojson').to_crs(TARGET_CRS).geometry
+boundary_geojson = evanston_boundary.to_json()
 
-Use the controls on the left to filter the crash markers by year, injury severity, and vulnerable user. 
+# Load ward boundaries in the same CRS as the crash points.
+wards = gpd.read_file("data/Wards.geojson").to_crs(TARGET_CRS)
 
-```{r map}
+# Load elementary school boundaries in the same CRS as the crash points.
+school_boundary_file = "data/2025-26 Elementary School Boundaries.kml"
 
-# Create SharedData object for Crosstalk filtering
-shared_crashes <- SharedData$new(map_crashes)
+schools = gpd.read_file(
+    school_boundary_file,
+    driver="KML",
+).to_crs(TARGET_CRS)
 
-# Define color palette matching the original YlOrRd scheme
-# Define explicit color mapping
-injury_colors <- c(
-  "No Apparent Injury"       = "#999999",
-  "Possible Injury"          = "#FECC5C",
-  "Suspected Minor Injury"    = "#FD8D3C",
-  "Suspected Serious Injury"  = "#E31A1C",
-  "Fatal Injury"             = "#800026",
-  "Unknown"                  = "#756BB1"
+schools = schools.loc[
+    schools.geometry.notna()
+    & ~schools.geometry.is_empty
+].copy()
+
+# Convert school names from all caps to title case.
+schools["school_name"] = (
+    schools["Name"]
+    .astype("string")
+    .str.strip()
+    .str.title()
 )
 
-pal <- colorFactor(
-  palette = unname(injury_colors),
-  domain = injury_levels,
-  levels = injury_levels,
-  ordered = TRUE
+schools_geojson = schools[["geometry"]].to_json()
+
+# Use interior points so labels fall inside their respective boundaries.
+school_label_points = schools.geometry.representative_point()
+
+school_labels = [
+    {
+        "name": name,
+        "lat": point.y,
+        "lon": point.x,
+    }
+    for name, point in zip(schools["school_name"], school_label_points)
+    if pd.notna(name) and name
+]
+
+
+# Normalize identifiers so numeric values such as 1.0 display as Ward 1.
+wards["ward"] = (
+    wards["WARD"]
+    .astype("string")
+    .str.strip()
+    .str.replace(r"\.0$", "", regex=True)
 )
 
-# Build a separate legend containing only known injury severities.
-map_legend_levels <- injury_levels[injury_levels != "Unknown"]
+wards = wards.loc[
+    wards["ward"].notna()
+    & wards.geometry.notna()
+    & ~wards.geometry.is_empty,
+    ["ward", "geometry"],
+].copy()
 
-map_legend <- htmltools::tags$div(
-  style = "padding: 10px; font-size: 13px;",
-  htmltools::tags$strong("Injury Severity"),
-  lapply(map_legend_levels, function(level) {
-    htmltools::tags$div(
-      style = "display: flex; align-items: center; margin-top: 8px;",
-      htmltools::tags$span(
-        style = paste0(
-          "display: inline-block; flex-shrink: 0; ",
-          "width: 12px; height: 12px; margin-right: 8px; ",
-          "border: 1px solid #444444; border-radius: 50%; ",
-          "background-color: ", injury_colors[[level]], ";"
-        )
-      ),
-      htmltools::tags$span(level)
-    )
-  })
-)
+# Combine multipart records belonging to the same ward.
+wards = wards.dissolve(by="ward", as_index=False)
 
-# Layout filters and map side-by-side
-bscols(
-  widths = c(3, 9),
-  list(
-    filter_checkbox("year", "Year", shared_crashes, ~year_label),
-    filter_checkbox("injury", "Injury Severity", shared_crashes, ~Most_Serious_Injury, allLevels = TRUE),
-    filter_checkbox("type", "Road user type", shared_crashes, ~collision_mode)
-  ),
-  leaflet(
-    shared_crashes,
-    width = "100%",
-    height = 550,
-#    options = leafletOptions(maxZoom = 22)
-  ) |>
-#    addProviderTiles(
-#      "Esri.WorldGrayCanvas",
-#      options = providerTileOptions(
-#        maxNativeZoom = 16,
-#        maxZoom = 22
-#      )
-#    ) |>
-    #addProviderTiles("OpenStreetMap.Mapnik") |>
-    #addProviderTiles("Esri.WorldGrayCanvas") |>
-    addProviderTiles(providers$Stadia.AlidadeSmooth) |>
-    addCircleMarkers(
-      radius = 6,
-      fillColor = ~pal(Most_Serious_Injury),
-      fillOpacity = 0.85,
-      color = "#444444",
-      weight = 1,
-      popup = ~paste0(
-      "<strong>Coordinates:</strong> ", crash_location, "<br/>",
-      "<strong>Road user type:</strong> ", collision_mode, "<br/>",
-      "<strong>Crash severity:</strong> ", Most_Serious_Injury, "<br/>",
-      "<strong>Date:</strong> ", format(crash_date, "%B %d, %Y")
-      )
+wards_geojson = wards.to_json()
+
+# Use interior points so labels fall inside their respective wards.
+label_points = wards.geometry.representative_point()
+
+ward_labels = [
+    {
+        "ward": ward,
+        "lat": point.y,
+        "lon": point.x,
+    }
+    for ward, point in zip(wards["ward"], label_points)
+]
+
+# Include crashes inside either Evanston or an elementary school boundary.
+study_area = gpd.GeoSeries(
+    pd.concat(
+        [
+            evanston_boundary,
+            schools.geometry,
+        ],
+        ignore_index=True,
     ),
-  map_legend
+    crs=TARGET_CRS,
+).union_all()
+
+if os.path.exists(cache_file):
+    # load directly from the cached GeoParquet file if it exists
+    all_crashes = gpd.read_parquet(cache_file)
+else:
+    data_dir = 'data/IDOT_crashes'
+
+    geojson_files = glob.glob(os.path.join(data_dir, '*.geojson'))
+
+    required_fields = [
+        'CrashID',
+        'CityName',
+        'CrashYr',
+        'CrashMonth',
+        'CrashDay',
+        'TypeOfFirstCrash',
+        'TotalFatals',
+        'TotalInjured',
+        'AInjuries',
+        'BInjuries',
+        'CInjuries',
+        'geometry'
+    ]
+
+    numeric_fields = [
+        'CrashYr',
+        'CrashMonth',
+        'CrashDay',
+        'TotalFatals',
+        'TotalInjured',
+        'AInjuries',
+        'BInjuries',
+        'CInjuries',
+    ]
+
+    # read all the geojson files and normalize columns
+    gdfs = []
+    for f in geojson_files:
+        gdf = gpd.read_file(f).to_crs(TARGET_CRS)
+
+        # Include crashes inside or on the combined city and school boundaries.
+        gdf = gdf.loc[gdf.geometry.intersects(study_area)].copy()
+
+        # normalize the year column name
+        gdf = gdf.rename(columns={'CrashYear': 'CrashYr'})
+
+        # select required columns, filling any missing ones with NaN/None
+        gdf = gdf.reindex(columns=required_fields)
+
+        gdfs.append(gdf)
+
+    # combine into a single GeoDataFrame
+    all_crashes = gpd.GeoDataFrame(
+            pd.concat(gdfs, ignore_index=True),
+            geometry='geometry',
+            crs=TARGET_CRS,
+            )
+
+    for col in numeric_fields:
+        all_crashes[col] = pd.to_numeric(all_crashes[col], errors='coerce').astype('Int64')
+
+    # Save to cache for future runs.
+    all_crashes.to_parquet(cache_file)
+
+# change 2-digit years to 4-digit years
+all_crashes["CrashYr"] += 2000
+
+crash_type_map = {
+    "Pedalcyclist": "Bicyclist",
+}
+
+all_crashes["TypeOfFirstCrash"] = (
+    all_crashes["TypeOfFirstCrash"].str.strip().replace(crash_type_map)
 )
-```
-      
-## Crash Trends over Time
 
-```{r barGraph}
-#| fig-width: 11
-#| fig-height: 7
-#| column: page
+# Normalize road user type
+crash_type_text = all_crashes["TypeOfFirstCrash"].astype(str).str.strip().str.upper()
+all_crashes["collision_mode"] = np.select(
+    [
+        crash_type_text.str.contains("PEDESTRIAN", na=False),
+        crash_type_text.str.contains("PEDALCYCL|BICYCL", na=False),
+    ],
+    ["Pedestrian", "Bicyclist"],
+    default="Other",
+)
+vuln_crashes = all_crashes[all_crashes["collision_mode"].isin(["Pedestrian", "Bicyclist"])].copy()
 
-# Aggregate crash counts by year, collision type, and injury severity.
-crashes_summary <- evanston_crashes |>
-  st_drop_geometry() |>
-  filter(collision_mode %in% c("Bicyclist", "Pedestrian")) |>
-  filter(Most_Serious_Injury %in% c("Fatal Injury", "Suspected Serious Injury", "Suspected Minor Injury")) |> 
-  mutate(
-    year = as.integer(as.character(year)),
-    Most_Serious_Injury = factor(
-      Most_Serious_Injury,
-      levels = c(
+# Dates
+vuln_crashes["year"] = vuln_crashes["CrashYr"].astype(int)
+vuln_crashes["crash_date"] = pd.to_datetime(
+    dict(year=vuln_crashes["year"], month=vuln_crashes["CrashMonth"], day=vuln_crashes["CrashDay"]),
+    errors="coerce",
+)
+
+# Most serious injury (matching your R case_when logic)
+injury_levels = [
+    "No Apparent Injury",
+    "Possible Injury",
+    "Suspected Minor Injury",
+    "Suspected Serious Injury",
+    "Fatal Injury",
+    "Unknown",
+]
+
+# ETA severity scale: warm gray, ETA yellow, amber, red, near-black.
+injury_colors = {
+    "No Apparent Injury": "#BDB9AC",
+    "Possible Injury": "#FCEE21",
+    "Suspected Minor Injury": "#F59E1B",
+    "Suspected Serious Injury": "#DC3B26",
+    "Fatal Injury": "#1E1E1E",
+    "Unknown": "#756BB1",
+}
+
+vuln_crashes["Most_Serious_Injury"] = np.select(
+    [
+        vuln_crashes["TotalFatals"] > 0,
+        vuln_crashes["AInjuries"] > 0,
+        vuln_crashes["BInjuries"] > 0,
+        vuln_crashes["CInjuries"] > 0,
+        (vuln_crashes["TotalFatals"] == 0) & (vuln_crashes["TotalInjured"] == 0),
+    ],
+    [
         "Fatal Injury",
         "Suspected Serious Injury",
         "Suspected Minor Injury",
         "Possible Injury",
-        "No Apparent Injury"
-      )
-    )
-  ) |>
-  count(
-    year,
-    collision_mode,
-    Most_Serious_Injury,
-    name = "total"
-  ) |>
-  mutate(
-    tooltip = paste0(
-      "Year: ", sprintf("%04d", year),
-      "\nRoad user: ", collision_mode,
-      "\nCrash severity: ", Most_Serious_Injury,
-      "\nCrashes: ", total
-    ),
-    bar_id = paste(
-      year,
-      collision_mode,
-      Most_Serious_Injury,
-      sep = "-"
-    )
-  )
-
-# Calculate totals for labels above each annual bar.
-annual_totals <- crashes_summary |>
-  group_by(year, collision_mode) |>
-  summarise(total = sum(total), .groups = "drop")
-
-plot_years <- seq(
-  min(crashes_summary$year),
-  max(crashes_summary$year)
+        "No Apparent Injury",
+    ],
+    default="Unknown",
 )
 
-# Compare annual totals while retaining the injury-severity breakdown.
-p <- ggplot(
-  crashes_summary,
-  aes(
-    x = year,
-    y = total,
-    fill = Most_Serious_Injury,
-    group = Most_Serious_Injury
-  )
-) +
-  geom_col_interactive(
-    aes(
-      tooltip = tooltip,
-      data_id = bar_id
-    ),
-    width = 0.75,
-    position = position_stack(reverse = TRUE)
-  ) +
-  geom_text(
-    data = annual_totals,
-    aes(
-      x = year,
-      y = total,
-      label = total
-    ),
-    inherit.aes = FALSE,
-    vjust = -0.5,
-    size = 5
-  ) +
-  scale_fill_manual(
-    values = injury_colors,
-    name = "Most serious injury in crash",
-    drop = TRUE
-  ) +
-  scale_x_continuous(
-    breaks = plot_years,
-    labels = function(x) sprintf("%04d", as.integer(x))
-  ) +
-  scale_y_continuous(
-    breaks = scales::breaks_pretty(n = 5),
-    expand = expansion(mult = c(0, 0.12))
-  ) +
-  # Use the same vertical scale in both panels for direct comparison.
-  facet_wrap(
-    vars(collision_mode),
-    ncol = 1,
-    scales = "fixed"
-  ) +
-  labs(
-    title = "Evanston Crashes Involving Pedestrians & Bicyclists",
-    subtitle = paste("Annual IDOT crash counts:", data_period),
-    x = NULL,
-    y = "Number of crashes",
-    caption = paste(
-      "Labels show annual totals.",
-      "Severity is the most serious injury anywhere in the crash."
-    )
-  ) +
-  guides(
-    fill = guide_legend(nrow = 2, byrow = TRUE)
-  ) +
-theme_minimal(base_size = 16) +
-  theme(
-    panel.grid.major.x = element_blank(),
-    panel.grid.minor = element_blank(),
-    panel.spacing = grid::unit(1.5, "lines"),
-    axis.text = element_text(size = 14),
-    axis.title = element_text(size = 16),
-    strip.text = element_text(
-      face = "bold",
-      size = 16,
-      hjust = 0
-    ),
-    legend.position = "bottom",
-    legend.title.position = "top",
-    legend.title = element_text(size = 15),
-    legend.text = element_text(size = 14),
-    plot.title = element_text(size = 20, face = "bold"),
-    plot.subtitle = element_text(size = 16),
-    plot.caption = element_text(size = 12, hjust = 0)
-  )
-
-# Render the interactive plot
-girafe(
-  ggobj = p,
-  width_svg = 11,
-  height_svg = 7,
-  options = list(
-#    opts_hover(css = "opacity:0.8;cursor:pointer;"),
-#    opts_hover_inv(css = "opacity:0.5;"),
-#    opts_tooltip(css = "font-size:16px;"),
-    opts_sizing(rescale = TRUE)
-  )
+# Assign crashes to wards using their point locations.
+ward_matches = gpd.sjoin(
+    vuln_crashes[["geometry"]],
+    wards[["ward", "geometry"]],
+    how="left",
+    predicate="within",
 )
+
+# Overlapping ward polygons could otherwise count a crash more than once.
+if ward_matches.index.has_duplicates:
+    raise ValueError(
+        "Some crashes match multiple wards. Check Wards.geojson "
+        "for overlapping ward boundaries."
+    )
+
+vuln_crashes["ward"] = (
+    ward_matches["ward"]
+    .reindex(vuln_crashes.index)
+    .astype("string")
+    .fillna("Unassigned")
+)
+
+vuln_crashes["ward_label"] = vuln_crashes["ward"].map(
+    lambda ward: "Unassigned" if ward == "Unassigned" else f"Ward {ward}"
+)
+
+data_period = f"{vuln_crashes['year'].min()}–{vuln_crashes['year'].max()}"
+
+# Prepare map data (exclude empty geometries and Unknown severity)
+map_vuln = vuln_crashes[
+    vuln_crashes.geometry.notna()
+    & ~vuln_crashes.geometry.is_empty
+    & (vuln_crashes["Most_Serious_Injury"] != "Unknown")
+].copy()
+
+map_vuln["lat"] = map_vuln.geometry.y
+map_vuln["lon"] = map_vuln.geometry.x
+map_vuln["crash_location"] = map_vuln.apply(
+    lambda r: f"{r['lat']:.5f}, {r['lon']:.5f}", axis=1
+)
+map_vuln["date_str"] = map_vuln["crash_date"].dt.strftime("%B %-d, %Y")
+map_vuln["year_label"] = map_vuln["year"].map(lambda y: f"{y:04d}")
+
+# Shared settings for both bar charts.
+modes = ["Bicyclist", "Pedestrian"]
+mode_titles = {"Bicyclist": "Bicyclists", "Pedestrian": "Pedestrians"}
+default_checked_injuries = {
+    "Suspected Minor Injury",
+    "Suspected Serious Injury",
+    "Fatal Injury",
+}
+plot_severities = [
+    "Fatal Injury",
+    "Suspected Serious Injury",
+    "Suspected Minor Injury",
+    "Possible Injury",
+    "No Apparent Injury",
+]
+ETA_FONT = "Mulish, Arial, sans-serif"
+ETA_INK = "#232323"
+ETA_SOFT = "#555555"
+ETA_RULE = "#e8e6dc"
+
+
+def style_crash_chart(fig):
+    """Apply the ETA chart style: no gridlines, no y-axis numbers, labels on bars."""
+    fig.update_layout(
+        barmode="stack",
+        bargap=0.28,
+        height=400,
+        template="simple_white",
+        font=dict(family=ETA_FONT, size=13, color=ETA_SOFT),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.1,
+            xanchor="left",
+            x=0,
+            title=None,
+            traceorder="reversed",
+            itemdoubleclick=False,
+            font=dict(size=14, color=ETA_INK),
+        ),
+        margin=dict(t=70, b=40, l=4, r=4),
+        hoverlabel=dict(font_family=ETA_FONT, bgcolor="white", bordercolor=ETA_RULE, font_color=ETA_INK),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+    )
+    fig.update_yaxes(
+        showgrid=False,
+        showticklabels=False,
+        showline=False,
+        ticks="",
+        zeroline=False,
+        title_text=None,
+    )
+    fig.update_xaxes(showline=True, linecolor=ETA_RULE, ticks="", showgrid=False)
+    # Left-aligned panel titles ("Bicyclists", "Pedestrians").
+    for ann, x in zip(fig.layout.annotations, [0, 0.53]):
+        ann.update(
+            x=x,
+            xanchor="left",
+            y=1,
+            yanchor="bottom",
+            font=dict(family=ETA_FONT, size=18, color=ETA_INK),
+            text=f"<b>{ann.text}</b>",
+        )
+    fig.update_layout(xaxis=dict(domain=[0, 0.47]), xaxis2=dict(domain=[0.53, 1]),
+                      yaxis=dict(domain=[0, 0.86]), yaxis2=dict(domain=[0, 0.86]))
+    return fig
+
+
+def bar_line(sev):
+  return dict(width=0)
 ```
 
+## Notes on the data
 
-```{js}
-document.addEventListener("DOMContentLoaded", function() {
-  setTimeout(function() {
-    // 1. Check ALL Year checkboxes
-    document.querySelectorAll('#year input[type="checkbox"]').forEach(function(cb) {
-      cb.checked = true;
-      cb.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+:::: {.eta-notes}
+::: {}
+- Crash data comes from the Illinois Department of Transportation (IDOT), which compiles and publishes it.
+- It only includes crashes reported by the police, which are a small subset of all bike and pedestrian crashes.
+- Each dot on the map is one crash, placed at the location IDOT recorded. Some crashes share a location; hover or tap to see all of them.
+:::
+::: {}
+Suspected serious injury
+: Roughly, life-threatening.
 
-    // 2. Check ALL Collision Type checkboxes (Bicycle & Pedestrian)
-    document.querySelectorAll('#type input[type="checkbox"]').forEach(function(cb) {
-      cb.checked = true;
-      cb.dispatchEvent(new Event('change', { bubbles: true }));
+Suspected minor injury
+: Anything not immediately life-threatening, which can still include a broken rib or femur.
+:::
+::::
+
+```{=html}
+<div class="eta-stats" aria-live="polite">
+  <div class="eta-stat"><b id="kAll">0</b><span>crashes shown</span></div>
+  <div class="eta-stat"><b id="kPed">0</b><span>involved a pedestrian</span></div>
+  <div class="eta-stat"><b id="kBike">0</b><span>involved a bicyclist</span></div>
+  <div class="eta-stat sv"><b id="kSer">0</b><span>crashes with a suspected serious injury</span></div>
+  <div class="eta-stat sv"><b id="kFat">0</b><span>fatal crashes</span></div>
+</div>
+```
+
+## Map
+
+[Use the filters to show crashes by year, injury severity, and road user. Hover or tap a dot for details.]{.eta-lede}
+
+```{python}
+severity_rank = {lvl: i for i, lvl in enumerate(injury_levels)}
+
+records = (
+    map_vuln.sort_values("Most_Serious_Injury", key=lambda s: s.map(severity_rank))
+    [
+        [
+            "lat",
+            "lon",
+            "crash_location",
+            "collision_mode",
+            "Most_Serious_Injury",
+            "date_str",
+            "year_label",
+        ]
+    ]
+    .to_dict(orient="records")
+)
+
+years_list = sorted(map_vuln["year_label"].unique().tolist())
+legend_levels = [lvl for lvl in injury_levels if lvl != "Unknown"]
+legend_names = {
+    "No Apparent Injury": "No apparent injury",
+    "Possible Injury": "Possible injury",
+    "Suspected Minor Injury": "Suspected minor injury",
+    "Suspected Serious Injury": "Suspected serious injury",
+    "Fatal Injury": "Fatal injury",
+}
+
+year_checkboxes = "".join(
+    f'<label class="eta-chip"><input class="filter-year" type="checkbox" value="{y}" checked>{y}</label>'
+    for y in years_list
+)
+
+injury_checkboxes = "".join(
+    f'<label class="eta-row">'
+    f'<input class="filter-injury" type="checkbox" value="{lvl}" {"checked" if lvl in default_checked_injuries else ""}>'
+    f'<span class="eta-box"></span>'
+    f'<span class="eta-sw" style="background:{injury_colors[lvl]}"></span>'
+    f'<span>{legend_names[lvl]}</span><span class="n" data-count="{lvl}"></span></label>'
+    for lvl in legend_levels
+)
+
+type_checkboxes = "".join(
+    f'<label class="eta-chip"><input class="filter-type" type="checkbox" value="{t}" checked>{t}s</label>'
+    for t in ["Pedestrian", "Bicyclist"]
+)
+
+map_html = f"""
+<div class="eta-mapgrid">
+  <div class="eta-filters">
+    <div class="eta-fg">
+      <div class="eta-fh">Year <button type="button" id="year-toggle">None</button></div>
+      <div class="eta-years">{year_checkboxes}</div>
+    </div>
+    <div class="eta-fg">
+      <div class="eta-fh">Injury severity</div>
+      {injury_checkboxes}
+    </div>
+    <div class="eta-fg">
+      <div class="eta-fh">Road user</div>
+      <div class="eta-users">{type_checkboxes}</div>
+    </div>
+    <div class="eta-fg">
+      <div class="eta-fh">Boundaries</div>
+      <label class="eta-row"><input type="checkbox" id="show-wards"><span class="eta-box"></span><span class="eta-ln" style="border-color:#8a8676"></span><span>Wards</span></label>
+      <label class="eta-row"><input type="checkbox" id="show-schools"><span class="eta-box"></span><span class="eta-ln" style="border-color:#1B75BC"></span><span>Elementary schools (2025–26)</span></label>
+    </div>
+  </div>
+  <div id="crash-map"></div>
+</div>
+"""
+
+map_script = """
+<script>
+(function() {
+  const data = __DATA__;
+  const colors = __COLORS__;
+  const names = __NAMES__;
+  const radius = {
+    'No Apparent Injury': 4, 'Possible Injury': 4.5, 'Suspected Minor Injury': 5,
+    'Suspected Serious Injury': 7, 'Fatal Injury': 8.5
+  };
+
+  const map = L.map('crash-map', { scrollWheelZoom: true }).setView([42.0451, -87.6877], 13);
+
+  // Draw boundaries and labels above crash markers, but below tooltips and popups.
+  [['wardPane', 610], ['schoolPane', 615], ['wardLabelPane', 620], ['schoolLabelPane', 625]].forEach(([name, z]) => {
+    map.createPane(name);
+    map.getPane(name).style.zIndex = z;
+    map.getPane(name).style.pointerEvents = 'none';
+  });
+
+  L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png', {
+    maxZoom: 20,
+    attribution: '&copy; Stadia Maps &copy; OpenMapTiles &copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  L.geoJSON(__BOUNDARY__, {
+    interactive: false,
+    style: { color: '#555555', weight: 1.5, dashArray: '5 4', fillOpacity: 0 }
+  }).addTo(map);
+
+  function labelLayer(geojson, labels, pane, labelPane, color, iconClass, textClass, text) {
+    const group = L.layerGroup([
+      L.geoJSON(geojson, { pane: pane, interactive: false, style: { color: color, weight: 2, opacity: 0.9, fill: false } })
+    ]);
+    labels.forEach(d => {
+      const label = document.createElement('span');
+      label.className = textClass;
+      label.textContent = text(d);
+      L.marker([d.lat, d.lon], {
+        pane: labelPane, interactive: false, keyboard: false,
+        icon: L.divIcon({ className: iconClass, html: label, iconSize: [0, 0], iconAnchor: [0, 0] })
+      }).addTo(group);
     });
-    
-    // 3. Check selected Injury Severities
-    const targetInjuries = [
-     "Suspected Minor Injury",
-     "Suspected Serious Injury",
-     "Fatal Injury"   
-    ];
-    document.querySelectorAll('#injury input[type="checkbox"]').forEach(function(cb) {
-    if (targetInjuries.includes(cb.value)) {
-    cb.checked = true;
-        cb.dispatchEvent(new Event('change', { bubbles: true }));
+    return group;
+  }
+
+  // Toggle each boundary layer together with its labels.
+  const wardLayer = labelLayer(__WARDS__, __WARD_LABELS__, 'wardPane', 'wardLabelPane', '#8a8676',
+    'ward-label-icon', 'ward-label-text', d => `Ward ${d.ward}`);
+  const schoolLayer = labelLayer(__SCHOOLS__, __SCHOOL_LABELS__, 'schoolPane', 'schoolLabelPane', '#1B75BC',
+    'school-label-icon', 'school-label-text', d => d.name);
+
+  document.getElementById('show-wards').addEventListener('change', function() {
+    this.checked ? wardLayer.addTo(map) : map.removeLayer(wardLayer);
+  });
+  document.getElementById('show-schools').addEventListener('change', function() {
+    this.checked ? schoolLayer.addTo(map) : map.removeLayer(schoolLayer);
+  });
+
+  const layerGroup = L.layerGroup().addTo(map);
+  const canHover = window.matchMedia('(hover: hover)').matches;
+  let shown = [];
+
+  // Every visible crash at the same location, most serious first.
+  function details(loc) {
+    const rank = s => Object.keys(radius).indexOf(s);
+    const here = shown.filter(d => d.crash_location === loc)
+      .sort((a, b) => rank(b.Most_Serious_Injury) - rank(a.Most_Serious_Injury));
+    const rows = here.slice(0, 6).map(d =>
+      `<div class="eta-e"><span class="eta-sw" style="background:${colors[d.Most_Serious_Injury]}"></span>` +
+      `<span><b>${d.collision_mode}</b>, ${names[d.Most_Serious_Injury].toLowerCase()}<br>` +
+      `<span class="eta-more">${d.date_str}</span></span></div>`).join('');
+    return `<div class="eta-t">${here.length === 1 ? '1 crash' : here.length + ' crashes'} at this location</div>` +
+      rows + (here.length > 6 ? `<div class="eta-more">and ${here.length - 6} more</div>` : '');
+  }
+
+  const fmt = n => n.toLocaleString('en-US');
+  const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = fmt(v); };
+
+  function updateMap() {
+    const f = ETA.filters();
+    shown = data.filter(d => f.years.has(d.year_label) && f.injuries.has(d.Most_Serious_Injury) && f.types.has(d.collision_mode));
+
+    layerGroup.clearLayers();
+    shown.forEach(d => {
+      const sev = d.Most_Serious_Injury;
+      const m = L.circleMarker([d.lat, d.lon], {
+        radius: radius[sev],
+        fillColor: colors[sev],
+        fillOpacity: sev === 'Suspected Serious Injury' || sev === 'Fatal Injury' ? 1 : 0.85,
+        color: sev === 'Fatal Injury' ? '#ffffff' : sev === 'Possible Injury' ? '#8a7d00' : 'rgba(0,0,0,.35)',
+        weight: sev === 'Fatal Injury' ? 1.6 : 0.7
+      });
+      if (canHover) {
+        m.bindTooltip(() => details(d.crash_location), { direction: 'top', offset: [0, -6], className: 'eta-tip', opacity: 1 });
+      } else {
+        m.bindPopup(() => details(d.crash_location), { className: 'eta-pop', closeButton: false });
       }
+      m.addTo(layerGroup);
     });
-  }, 300);
-});
+
+    // Live counts above the map.
+    setText('kAll', shown.length);
+    setText('kPed', shown.filter(d => d.collision_mode === 'Pedestrian').length);
+    setText('kBike', shown.filter(d => d.collision_mode === 'Bicyclist').length);
+    setText('kSer', shown.filter(d => d.Most_Serious_Injury === 'Suspected Serious Injury').length);
+    setText('kFat', shown.filter(d => d.Most_Serious_Injury === 'Fatal Injury').length);
+
+    // Counts beside each severity checkbox, for the selected years and road users.
+    document.querySelectorAll('[data-count]').forEach(el => {
+      el.textContent = fmt(data.filter(d => d.Most_Serious_Injury === el.dataset.count &&
+        f.years.has(d.year_label) && f.types.has(d.collision_mode)).length);
+    });
+    const allYears = document.querySelectorAll('.filter-year:not(:checked)').length === 0;
+    document.getElementById('year-toggle').textContent = allYears ? 'None' : 'All';
+  }
+
+  const announce = () => { updateMap(); document.dispatchEvent(new Event('eta-filters-change')); };
+
+  document.querySelectorAll('.filter-year, .filter-injury, .filter-type').forEach(cb => {
+    cb.addEventListener('change', announce);
+  });
+  document.getElementById('year-toggle').addEventListener('click', () => {
+    const boxes = [...document.querySelectorAll('.filter-year')];
+    const turnOn = boxes.some(b => !b.checked);
+    boxes.forEach(b => { b.checked = turnOn; });
+    announce();
+  });
+
+  updateMap();
+})();
+</script>
+"""
+
+map_script = (
+    map_script
+    .replace("__DATA__", json.dumps(records))
+    .replace("__COLORS__", json.dumps(injury_colors))
+    .replace("__NAMES__", json.dumps(legend_names))
+    .replace("__BOUNDARY__", boundary_geojson)
+    .replace("__WARDS__", wards_geojson)
+    .replace("__WARD_LABELS__", json.dumps(ward_labels))
+    .replace("__SCHOOLS__", schools_geojson)
+    .replace("__SCHOOL_LABELS__", json.dumps(school_labels))
+)
+
+HTML(map_html + map_script)
 ```
 
-<br>
-<br>
-See here for the code that generated these maps and figures: [github.com/bvarick/evanston_crashes](https://github.com/bvarick/evanston_crashes)
+## Crash trends over time
+
+[Annual IDOT crash counts, by the most serious injury in each crash. Charts follow the filters above.]{.eta-lede}
+
+```{python}
+summary = (
+    vuln_crashes[vuln_crashes["Most_Serious_Injury"].isin(plot_severities)]
+    .groupby(["year", "collision_mode", "Most_Serious_Injury"])
+    .size()
+    .reset_index(name="total")
+)
+
+all_years = list(range(int(vuln_crashes["year"].min()), int(vuln_crashes["year"].max()) + 1))
+
+fig = make_subplots(
+    rows=1,
+    cols=2,
+    shared_yaxes=True,
+    subplot_titles=[mode_titles[m] for m in modes],
+    horizontal_spacing=0.06,
+)
+
+for col_idx, mode in enumerate(modes, start=1):
+    mode_df = summary[summary["collision_mode"] == mode]
+
+    for sev in plot_severities:
+        # Include every year so the bars line up with the year filter.
+        sev_counts = (
+            mode_df.loc[mode_df["Most_Serious_Injury"] == sev, ["year", "total"]]
+            .set_index("year")["total"]
+            .reindex(all_years, fill_value=0)
+        )
+        fig.add_trace(
+            go.Bar(
+                x=all_years,
+                y=sev_counts.to_list(),
+                name=legend_names[sev],
+                meta=sev,
+                legendgroup=sev,
+                showlegend=(col_idx == 1),
+                visible=True if sev in default_checked_injuries else "legendonly",
+                marker_color=injury_colors[sev],
+                marker_line=bar_line(sev),
+                customdata=[[mode_titles[mode], legend_names[sev]]] * len(all_years),
+                hovertemplate=(
+                    "%{x}<br>"
+                    "%{customdata[0]}, %{customdata[1]}<br>"
+                    "<b>%{y}</b> crashes<extra></extra>"
+                ),
+            ),
+            row=1,
+            col=col_idx,
+        )
+
+    # Annual total labels above each stacked bar
+    totals = (
+        mode_df[mode_df["Most_Serious_Injury"].isin(default_checked_injuries)]
+        .groupby("year")["total"].sum()
+        .reindex(all_years, fill_value=0)
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=all_years,
+            y=totals.to_list(),
+            text=totals.to_list(),
+            mode="text",
+            textposition="top center",
+            showlegend=False,
+            hoverinfo="skip",
+            meta=mode,
+            cliponaxis=False,
+            texttemplate="<b>%{text}</b>",
+            textfont=dict(size=13, color=ETA_INK, family=ETA_FONT),
+        ),
+        row=1,
+        col=col_idx,
+    )
+
+style_crash_chart(fig)
+fig.update_xaxes(dtick=1, tickformat="d", range=[all_years[0] - 0.5, all_years[-1] + 0.5])
+
+chart_html = fig.to_html(
+    full_html=False,
+    include_plotlyjs="cdn",
+    div_id="crash-trends-chart",
+    config={"displayModeBar": False, "responsive": True},
+)
+
+sync_script = f"""
+<script>
+(function() {{
+  const summaryData = {json.dumps(summary.to_dict(orient="records"))};
+  const colors = {json.dumps(injury_colors)};
+  const modeOf = {{ x: 'Bicyclist', x2: 'Pedestrian' }};
+
+  function updateChart() {{
+    const gd = document.getElementById('crash-trends-chart');
+    if (!gd || !gd.data) return;
+    const f = ETA.filters();
+
+    const idx = [], visible = [], color = [], ys = [], text = [], textColor = [];
+    let maxTotal = 0;
+
+    gd.data.forEach((trace, i) => {{
+      const mode = modeOf[trace.xaxis || 'x'];
+      const userOn = f.types.has(mode);
+      // Years turned off in the year filter, and road users turned off, appear faded.
+      const on = trace.x.map(y => userOn && f.years.has(String(y)));
+
+      if (trace.type === 'bar') {{
+        idx.push(i);
+        visible.push(f.injuries.has(trace.meta) ? true : 'legendonly');
+        color.push(on.map(o => o ? 1 : 0.28));
+        ys.push(trace.y); text.push(null); textColor.push(null);
+      }} else if (trace.type === 'scatter' && trace.meta) {{
+        const totals = trace.x.map(y => summaryData
+          .filter(d => d.year === y && d.collision_mode === trace.meta && f.injuries.has(d.Most_Serious_Injury))
+          .reduce((s, d) => s + d.total, 0));
+        totals.forEach(t => {{ maxTotal = Math.max(maxTotal, t); }});
+        idx.push(i);
+        visible.push(true);
+        color.push(null);
+        ys.push(totals);
+        text.push(totals.map(t => t || ''));
+        textColor.push(on.map(o => ETA.fade('#232323', o)));
+      }}
+    }});
+
+    Plotly.restyle(gd, {{ visible: visible, 'marker.opacity': color, y: ys, text: text, 'textfont.color': textColor }}, idx)
+      .then(() => {{
+        const yMax = Math.max(maxTotal * 1.15, 1);
+        return Plotly.relayout(gd, {{ 'yaxis.range': [0, yMax], 'yaxis2.range': [0, yMax] }});
+      }});
+  }}
+
+  ETA.onChange(updateChart);
+
+  function init() {{
+    const gd = document.getElementById('crash-trends-chart');
+    ETA.bindSeverityLegend(gd);
+    ETA.layout(gd);
+    updateChart();
+    new ResizeObserver(() => ETA.layout(gd)).observe(gd);
+  }}
+  if (document.readyState === 'complete') init(); else window.addEventListener('load', init, {{ once: true }});
+}})();
+</script>
+"""
+
+HTML(chart_html + sync_script)
+```
+
+[Labels show annual totals. Severity is the most serious injury anywhere in the crash. Years and road users turned off in the filters appear faded.]{.eta-small}
+
+## Crashes by ward
+
+[Crash counts by City Council ward, by the most serious injury in each crash. Charts follow the filters above.]{.eta-lede}
+
+<p class="eta-small">Years: <strong id="ward-years" aria-live="polite"></strong></p>
+
+
+```{python}
+ward_summary = (
+    vuln_crashes[
+        vuln_crashes["Most_Serious_Injury"].isin(plot_severities)
+    ]
+    .groupby(["year", "ward_label", "collision_mode", "Most_Serious_Injury"])
+    .size()
+    .reset_index(name="total")
+)
+
+# Sort numeric ward identifiers numerically, with Unassigned last.
+def ward_sort_key(label):
+    identifier = label.removeprefix("Ward ")
+
+    if identifier.isdigit():
+        return (0, int(identifier), "")
+
+    if label == "Unassigned":
+        return (2, 0, "")
+
+    return (1, 0, identifier)
+
+
+ward_order = sorted(
+    ward_summary["ward_label"].unique().tolist(),
+    key=ward_sort_key,
+)
+
+ward_fig = make_subplots(
+    rows=1,
+    cols=2,
+    shared_yaxes=True,
+    subplot_titles=[mode_titles[m] for m in modes],
+    horizontal_spacing=0.06,
+)
+
+for col_idx, mode in enumerate(modes, start=1):
+    mode_df = ward_summary[ward_summary["collision_mode"] == mode]
+
+    for severity in plot_severities:
+        # Include every ward so zero-count categories remain on the axis.
+        severity_counts = (
+            mode_df.loc[mode_df["Most_Serious_Injury"] == severity]
+            .groupby("ward_label")["total"].sum()
+            .reindex(ward_order, fill_value=0)
+        )
+
+        ward_fig.add_trace(
+            go.Bar(
+                x=ward_order,
+                y=severity_counts.to_list(),
+                name=legend_names[severity],
+                meta=severity,
+                legendgroup=severity,
+                showlegend=(col_idx == 1),
+                visible=True if severity in default_checked_injuries else "legendonly",
+                marker_color=injury_colors[severity],
+                marker_line=bar_line(severity),
+                customdata=[[mode_titles[mode], legend_names[severity]]] * len(ward_order),
+                hovertemplate=(
+                    "%{x}<br>"
+                    "%{customdata[0]}, %{customdata[1]}<br>"
+                    "<b>%{y}</b> crashes<extra></extra>"
+                ),
+            ),
+            row=1,
+            col=col_idx,
+        )
+
+    # Initial total labels reflect the default injury-severity selection.
+    totals = (
+        mode_df[
+            mode_df["Most_Serious_Injury"].isin(default_checked_injuries)
+        ]
+        .groupby("ward_label")["total"]
+        .sum()
+        .reindex(ward_order, fill_value=0)
+    )
+
+    ward_fig.add_trace(
+        go.Scatter(
+            x=ward_order,
+            y=totals.to_list(),
+            text=totals.to_list(),
+            mode="text",
+            textposition="top center",
+            showlegend=False,
+            hoverinfo="skip",
+            meta=mode,
+            cliponaxis=False,
+            texttemplate="<b>%{text}</b>",
+            textfont=dict(size=13, color=ETA_INK, family=ETA_FONT),
+        ),
+        row=1,
+        col=col_idx,
+    )
+
+style_crash_chart(ward_fig)
+ward_fig.update_xaxes(
+    type="category",
+    categoryorder="array",
+    categoryarray=ward_order,
+    # Show "1", "2", ... under the bars; the axis title says these are wards.
+    tickvals=ward_order,
+    ticktext=[w.removeprefix("Ward ") for w in ward_order],
+    title_text="Ward",
+    title_font=dict(size=13, color=ETA_SOFT),
+)
+
+ward_chart_html = ward_fig.to_html(
+    full_html=False,
+    include_plotlyjs=False,
+    div_id="crash-wards-chart",
+    config={"displayModeBar": False, "responsive": True},
+)
+
+ward_sync_script = f"""
+<script>
+(function() {{
+  const summaryData = {json.dumps(ward_summary.to_dict(orient="records"))};
+  const wardOrder = {json.dumps(ward_order)};
+  const colors = {json.dumps(injury_colors)};
+  const modeOf = {{ x: 'Bicyclist', x2: 'Pedestrian' }};
+
+  // Sum crashes for each ward over the selected years.
+  function countByWard(mode, keep) {{
+    const totals = new Map(wardOrder.map(w => [w, 0]));
+    summaryData.forEach(d => {{
+      if (d.collision_mode === mode && keep(d)) totals.set(d.ward_label, totals.get(d.ward_label) + d.total);
+    }});
+    return wardOrder.map(w => totals.get(w));
+  }}
+
+  function updateWardChart() {{
+    const gd = document.getElementById('crash-wards-chart');
+    if (!gd || !gd.data) return;
+    const f = ETA.filters();
+    document.getElementById('ward-years').textContent = ETA.yearRanges(f.years);
+    const inYears = d => f.years.has(String(d.year));
+
+    const idx = [], visible = [], color = [], ys = [], text = [], textColor = [];
+    let maxTotal = 0;
+
+    gd.data.forEach((trace, i) => {{
+      const mode = modeOf[trace.xaxis || 'x'];
+      const userOn = f.types.has(mode);
+
+      if (trace.type === 'bar') {{
+        idx.push(i);
+        visible.push(f.injuries.has(trace.meta) ? true : 'legendonly');
+        color.push(ETA.fade(colors[trace.meta], userOn));
+        ys.push(countByWard(mode, d => inYears(d) && d.Most_Serious_Injury === trace.meta));
+        text.push(null); textColor.push(null);
+      }} else if (trace.type === 'scatter' && trace.meta) {{
+        const totals = countByWard(mode, d => inYears(d) && f.injuries.has(d.Most_Serious_Injury));
+        totals.forEach(t => {{ maxTotal = Math.max(maxTotal, t); }});
+        idx.push(i);
+        visible.push(true);
+        color.push(null);
+        ys.push(totals);
+        text.push(totals.map(t => t || ''));
+        textColor.push(ETA.fade('#232323', userOn));
+      }}
+    }});
+
+    Plotly.restyle(gd, {{ visible: visible, 'marker.color': color, y: ys, text: text, 'textfont.color': textColor }}, idx)
+      .then(() => {{
+        const yMax = Math.max(maxTotal * 1.15, 1);
+        return Plotly.relayout(gd, {{ 'yaxis.range': [0, yMax], 'yaxis2.range': [0, yMax] }});
+      }});
+  }}
+
+  ETA.onChange(updateWardChart);
+
+  function init() {{
+    const gd = document.getElementById('crash-wards-chart');
+    ETA.bindSeverityLegend(gd);
+    ETA.layout(gd);
+    updateWardChart();
+    new ResizeObserver(() => ETA.layout(gd)).observe(gd);
+  }}
+  if (document.readyState === 'complete') init(); else window.addEventListener('load', init, {{ once: true }});
+}})();
+</script>
+"""
+
+HTML(ward_chart_html + ward_sync_script)
+```
+
+[Labels show totals for the selected years. Crashes outside every ward boundary are counted as Unassigned.]{.eta-small}
