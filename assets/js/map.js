@@ -2,16 +2,17 @@
   const payloadEl = document.getElementById('eta-map-data');
   if (!payloadEl) return;
 
-  const {
-    records: data,
-    colors,
-    names,
-    boundary,
-    wards,
-    wardLabels,
-    schools,
-    schoolLabels
-  } = JSON.parse(payloadEl.textContent);
+const {
+  records: data,
+  colors,
+  names,
+  boundary,
+  wards,
+  wardLabels,
+  schools,
+  schoolLabels,
+  osmSchools
+} = JSON.parse(payloadEl.textContent);
 
   const radius = {
     'No Apparent Injury': 4,
@@ -23,11 +24,16 @@
 
   const map = L.map('crash-map', { scrollWheelZoom: true }).setView([42.0451, -87.6877], 13);
 
+  // Draw boundaries and labels above crash markers, but below tooltips and popups.
   [['wardPane', 610], ['schoolPane', 615], ['wardLabelPane', 620], ['schoolLabelPane', 625]].forEach(([name, z]) => {
     map.createPane(name);
     map.getPane(name).style.zIndex = z;
     map.getPane(name).style.pointerEvents = 'none';
   });
+
+  // Interactive pane for school pins (no pointerEvents = 'none', so tooltips work).
+  map.createPane('schoolPinPane');
+  map.getPane('schoolPinPane').style.zIndex = 630;
 
   L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png', {
     maxZoom: 20,
@@ -151,5 +157,29 @@
     syncDrawer();
     mobileMq.addEventListener('change', syncDrawer);
   }
+
+  const schoolSvg = `
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+    <path d="M12 3L1 9l4 2.18v6L12 21l7-3.82v-6l2-1.09V17h2V9L12 3zm6.82 6L12 12.72 5.18 9 12 5.28 18.82 9zM17 15.99l-5 2.73-5-2.73v-3.72L12 15l5-2.73v3.72z"/>
+  </svg>`;
+
+  const osmSchoolLayer = L.layerGroup(
+    (osmSchools || []).map(s => {
+      const icon = L.divIcon({
+        className: 'eta-school-pin',
+        html: schoolSvg,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
+      const marker = L.marker([s.lat, s.lon], { pane: 'schoolPinPane', icon });
+      marker.bindTooltip(s.name, { direction: 'top', offset: [0, -10], className: 'eta-tip', opacity: 1 });
+      return marker;
+    })
+  );
+
+  document.getElementById('show-osm-schools').addEventListener('change', function () {
+    this.checked ? osmSchoolLayer.addTo(map) : map.removeLayer(osmSchoolLayer);
+  });
+
   updateMap();
 })();

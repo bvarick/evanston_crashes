@@ -201,6 +201,24 @@ section.level2:first-of-type{border-top:0}
 .ward-label-icon,.school-label-icon{background:transparent;border:none}
 .ward-label-text{display:inline-block;position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#6b6759;font-size:14px;font-weight:800;text-shadow:-1px -1px 2px #fff,1px -1px 2px #fff,-1px 1px 2px #fff,1px 1px 2px #fff;pointer-events:none}
 .school-label-text{display:inline-block;position:absolute;transform:translate(-50%,-50%);width:150px;text-align:center;white-space:normal;line-height:1.2;color:var(--eta-blue-d);font-size:13px;font-weight:800;text-shadow:-1px -1px 2px #fff,1px -1px 2px #fff,-1px 1px 2px #fff,1px 1px 2px #fff;pointer-events:none}
+.eta-school-pin {
+  display: grid;
+  place-items: center;
+  background: var(--eta-blue);
+  color: #fff;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .28);
+}
+.eta-school-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--eta-blue);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--eta-blue);
+}
 /* charts */
 .eta-chart{width:100%}
 /* footer */

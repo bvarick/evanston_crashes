@@ -1,8 +1,10 @@
 import glob
+import json
 import os
 
 import geopandas as gpd
 import numpy as np
+import osmnx as ox
 import pandas as pd
 
 TARGET_CRS = "EPSG:4326"
@@ -123,6 +125,8 @@ def load_crash_data():
         crs=TARGET_CRS,
     ).union_all()
 
+    osm_schools = _load_or_fetch_osm_schools(study_area)
+
     all_crashes = _load_or_build_crashes(study_area)
     all_crashes["CrashYr"] += 2000
     all_crashes["TypeOfFirstCrash"] = (
@@ -200,4 +204,26 @@ def load_crash_data():
         "ward_labels": ward_labels,
         "schools_geojson": schools_geojson,
         "school_labels": school_labels,
+        "osm_schools": osm_schools,
     }
+
+OSM_SCHOOLS_CACHE = "data/osm_schools.json"
+
+def _load_or_fetch_osm_schools(study_area, cache_file=OSM_SCHOOLS_CACHE):
+    if os.path.exists(cache_file):
+        with open(cache_file, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    gdf = ox.features_from_polygon(study_area, tags={"amenity": "school"})
+    gdf = gdf[gdf["name"].notna()].copy()
+
+    # Use representative_point() so polygon schools become a point inside their campus
+    pts = gdf.geometry.representative_point()
+    school_points = [
+        {"name": str(name).strip(), "lat": pt.y, "lon": pt.x}
+        for name, pt in zip(gdf["name"], pts)
+    ]
+
+    with open(cache_file, "w", encoding="utf-8") as f:
+        json.dump(school_points, f, indent=2)
+    return school_points

@@ -114,6 +114,7 @@ def build_map_section(data):
         "wardLabels": data["ward_labels"],
         "schools": json.loads(data["schools_geojson"]),
         "schoolLabels": data["school_labels"],
+        "osmSchools": data["osm_schools"],
     }
 
     return f"""
@@ -134,9 +135,25 @@ def build_map_section(data):
         <div class="eta-users">{type_checkboxes}</div>
       </div>
       <div class="eta-fg">
-        <div class="eta-fh">Boundaries</div>
-        <label class="eta-row"><input type="checkbox" id="show-wards"><span class="eta-box"></span><span class="eta-ln" style="border-color:#8a8676"></span><span>Wards</span></label>
-        <label class="eta-row"><input type="checkbox" id="show-schools"><span class="eta-box"></span><span class="eta-ln" style="border-color:#1B75BC"></span><span>Elementary schools (2025–26)</span></label>
+        <div class="eta-fh">Map Layers</div>
+        <label class="eta-row">
+            <input type="checkbox" id="show-wards">
+            <span class="eta-box"></span>
+            <span class="eta-ln" style="border-color:#8a8676"></span>
+            <span>Wards</span>
+        </label>
+        <label class="eta-row">
+            <input type="checkbox" id="show-schools">
+            <span class="eta-box"></span>
+            <span class="eta-ln" style="border-color:#1B75BC">
+            </span><span>Elementary school areas (2025–26)</span>
+        </label>
+        <label class="eta-row">
+            <input type="checkbox" id="show-osm-schools">
+            <span class="eta-box"></span>
+            <span class="eta-school-dot"></span>
+            <span>Schools</span>
+        </label>
       </div>
     </div>
   </details>
