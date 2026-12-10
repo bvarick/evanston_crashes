@@ -6,3 +6,4 @@ _environment
 
 __pycache__/
 *.py[cod]
+cache/*
