@@ -217,6 +217,23 @@ def _load_or_fetch_osm_schools(study_area, cache_file=OSM_SCHOOLS_CACHE):
     gdf = ox.features_from_polygon(study_area, tags={"amenity": "school"})
     gdf = gdf[gdf["name"].notna()].copy()
 
+    op_type = (
+        gdf["operator:type"].astype("string").str.lower()
+        if "operator:type" in gdf.columns
+        else pd.Series("", index=gdf.index, dtype="string")
+    )
+    operator = (
+        gdf["operator"].astype("string").str.lower()
+        if "operator" in gdf.columns
+        else pd.Series("", index=gdf.index, dtype="string")
+    )
+
+    is_public = (
+        (op_type == "public")
+        | operator.str.contains("district 65|district 202|evanston", na=False)
+    )
+    gdf = gdf[is_public].copy()
+
     # Use representative_point() so polygon schools become a point inside their campus
     pts = gdf.geometry.representative_point()
     school_points = [
