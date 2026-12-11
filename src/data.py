@@ -121,7 +121,7 @@ def load_crash_data():
     ]
 
     study_area = gpd.GeoSeries(
-        pd.concat([evanston_boundary, schools.geometry], ignore_index=True),
+        pd.concat([evanston_boundary], ignore_index=True),
         crs=TARGET_CRS,
     ).union_all()
 
